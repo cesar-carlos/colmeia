@@ -6,6 +6,43 @@ iOS development, CI builds, and App Store/TestFlight distribution are discontinu
 For the current implementation inventory, corrections and ordered backlog, see
 the [Web/PWA review plan](web_pwa_review_plan.md).
 
+## Production release 1.7.0+42 — 2026-12-08
+
+Published source `01406b9887d179787e7dde3b495aac11c28a5193` (tag `v1.7.0`)
+as PWA package `e47c5c1fa21e1ae92510`. This release adds the Cashback report hub,
+standard branch/filter selection, utilization indicator, charts and server-paginated
+customer/review grids. The expiry-balance estimate remains excluded from the UI
+pending ERP expiration-writeoff validation; no offline-package or scheduler scope
+was added.
+
+The production build uses the Colmeia same-origin API, local renderer and custom
+worker. All 57 uploaded files passed SHA-256 verification; precache contains 52
+files / 51,097,583 bytes. Archive SHA-256:
+`0e127a71d6c37190dce9ddc9ded30b8dc19f3f190e9313d2b74b3125eeaddf42`.
+Server evidence under `/var/www/colmeia/` includes `release-1.7.0-source.json`,
+`release-1.7.0.sha256`, `release-1.7.0-verified.log`, the previous target and
+before/after container inventories. The atomic symlink switch retains package
+`574e233ec319636f528d` (1.6.18+41) for rollback.
+
+Public `/`, `/sales/cashback`, `/main.dart.js`, `/pwa-worker.js`, `/manifest.json`
+and `/version.json` returned HTTP 200 and hashes matching the local package.
+Version metadata confirms 1.7.0/build 42. Nginx remained active, configuration
+validation passed and running container IDs/names were unchanged. No Nginx reload,
+service restart, database migration or Plug Server change was performed.
+
+Local release checks: clean static analysis, 4,133 passing non-E2E tests (one
+pre-existing fullscreen-navigation skip), 60 tooling tests, 31 installer tests and
+eight production PWA/browser scenarios. Live Cashback repository and pagination
+evidence is documented in `../bridge_agent_sql_api_options.md`; public route
+checks are shell-delivery checks, not a new authenticated business-flow test.
+The Web artifact was built locally with Flutter 3.50.2; CI validates the tagged
+source using repository-pinned Flutter 3.47.0.
+
+CI and native release evidence:
+[Flutter CI](https://github.com/cesar-carlos/colmeia/actions/runs/48149142727),
+[tagged release](https://github.com/cesar-carlos/colmeia/actions/runs/48149226339).
+Later deployment-documentation/appcast commits do not change this Web artifact.
+
 ## Run and build
 
 Use the Flutter version in `tool/flutter_ci_version.txt` (or the repository

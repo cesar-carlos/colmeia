@@ -17,6 +17,10 @@ the automatic refresh scheduler in this release.
 
 Validation before release: 55 Cashback unit tests, 10 existing grid/pagination
 tests, live summary and detail SQL tests, and four visual theme/size combinations.
+Release validation additionally passed the complete local non-E2E suite: 4,133
+tests passed and one skipped; static analysis had no issues. The 60 tooling tests,
+31 installer tests and eight production-build PWA tests also passed.
+
 Live customer pagination returned 20 + 17 records (37 total), an empty third page,
 and stable results on return; review pagination returned one record and an empty
 second page. Visual checks used fixtures; database checks used the real repository
