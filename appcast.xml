@@ -5,6 +5,12 @@
     <description>Most recent Windows releases for Colmeia</description>
     <language>pt-BR</language>
     <item>
+      <title>Version 1.8.0</title>
+      <pubDate>Tue, 08 Dec 2026 21:33:52 GMT</pubDate>
+      <link>https://github.com/cesar-carlos/colmeia/releases/tag/v1.8.0</link>
+      <sparkle:releaseNotesLink>https://github.com/cesar-carlos/colmeia/releases/tag/v1.8.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/cesar-carlos/colmeia/releases/download/v1.8.0/Colmeia-Setup-1.8.0.exe" sparkle:version="1.8.0+43" sparkle:os="windows" length="18736282" type="application/octet-stream" />
+    </item><item>
       <title>Version 1.7.0</title>
       <pubDate>Tue, 08 Dec 2026 20:14:25 GMT</pubDate>
       <link>https://github.com/cesar-carlos/colmeia/releases/tag/v1.7.0</link>
@@ -28,12 +34,6 @@
       <link>https://github.com/cesar-carlos/colmeia/releases/tag/v1.6.16</link>
       <sparkle:releaseNotesLink>https://github.com/cesar-carlos/colmeia/releases/tag/v1.6.16</sparkle:releaseNotesLink>
       <enclosure url="https://github.com/cesar-carlos/colmeia/releases/download/v1.6.16/Colmeia-Setup-1.6.16.exe" sparkle:version="1.6.16+39" sparkle:os="windows" length="18656490" type="application/octet-stream" />
-    </item><item>
-      <title>Version 1.6.15</title>
-      <pubDate>Sat, 21 Nov 2026 17:50:17 GMT</pubDate>
-      <link>https://github.com/cesar-carlos/colmeia/releases/tag/v1.6.15</link>
-      <sparkle:releaseNotesLink>https://github.com/cesar-carlos/colmeia/releases/tag/v1.6.15</sparkle:releaseNotesLink>
-      <enclosure url="https://github.com/cesar-carlos/colmeia/releases/download/v1.6.15/Colmeia-Setup-1.6.15.exe" sparkle:version="1.6.15+38" sparkle:os="windows" length="18649386" type="application/octet-stream" />
     </item>
   </channel>
 </rss>
