@@ -28,21 +28,38 @@ abstract final class CashbackFailureMapper {
       absence = detectSqlObjectAbsence(text);
       if (absence != null) break;
     }
-    if (absence == null) return failure;
+    // Recent agents sanitize driver text but preserve structured SQLSTATE.
+    // 42000 is deliberately excluded: it also covers syntax and permission errors.
+    final state = data is Map
+        ? data['odbc_sql_state']?.toString().trim().toUpperCase()
+        : null;
+    final structuredKind = switch (state) {
+      '42S02' => SqlObjectAbsenceKind.table,
+      '42S22' => SqlObjectAbsenceKind.column,
+      _ => null,
+    };
+    if (absence != null &&
+        structuredKind != null &&
+        absence.kind != structuredKind) {
+      return failure;
+    }
+    final kind = absence?.kind ?? structuredKind;
+    if (kind == null) return failure;
     // SQL Server diagnostics observed through the real bridge: object 208,
     // column 207. A conflicting native code must not hide a different failure.
     if (data is Map) {
-      final native = data['odbc_native_code'];
-      if (native == 208 && absence.kind != SqlObjectAbsenceKind.table) {
+      final native = int.tryParse(data['odbc_native_code']?.toString() ?? '');
+      if (native == 208 && kind != SqlObjectAbsenceKind.table) {
         return failure;
       }
-      if (native == 207 && absence.kind != SqlObjectAbsenceKind.column) {
+      if (native == 207 && kind != SqlObjectAbsenceKind.column) {
         return failure;
       }
       if (native == 156) return failure;
     }
     final descriptor = CashbackCatalog.describe(indicator);
-    if (absence.kind == SqlObjectAbsenceKind.table &&
+    if (absence != null &&
+        kind == SqlObjectAbsenceKind.table &&
         !descriptor.tables.any(
           (table) =>
               table.toLowerCase() == absence!.name.toLowerCase() ||
@@ -52,11 +69,12 @@ abstract final class CashbackFailureMapper {
         )) {
       return failure;
     }
-    if (absence.kind == SqlObjectAbsenceKind.column &&
+    if (absence != null &&
+        kind == SqlObjectAbsenceKind.column &&
         !_columns.contains(absence.name.split('.').last.toLowerCase())) {
       return failure;
     }
-    final key = absence.kind == SqlObjectAbsenceKind.table
+    final key = kind == SqlObjectAbsenceKind.table
         ? 'cashbackResourceUnavailable'
         : 'cashbackIncompatibleSchema';
     return RpcFailure(
@@ -76,7 +94,7 @@ abstract final class CashbackFailureMapper {
         AgentSqlRpcFailureUiKey.field: key,
         AgentSqlRpcFailureUiKey.preferBridgeUserMessageField: false,
         'cashbackIndicator': indicator.name,
-        'missingObject': absence.name,
+        if (absence != null) 'missingObject': absence.name,
       },
     );
   }
@@ -98,6 +116,6 @@ abstract final class CashbackFailureMapper {
     'valor',
     'valorcashback',
     'nome',
-    'celular',
+    'telefone',
   };
 }

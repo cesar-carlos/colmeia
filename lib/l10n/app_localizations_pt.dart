@@ -5401,7 +5401,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get cashbackResourceUnavailable =>
-      'Cashback não disponível nesta base.';
+      'Esta filial não possui as tabelas necessárias para consultar o Cashback. Selecione outra filial ou peça ao responsável pelo sistema que verifique a disponibilidade do recurso.';
 
   @override
   String get cashbackIncompatibleSchema =>
@@ -5467,7 +5467,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get cashbackUiSearch => 'Buscar cliente';
 
   @override
-  String get cashbackUiMobile => 'Celular preenchido';
+  String get cashbackUiMobile => 'Telefone preenchido';
 
   @override
   String get cashbackUiAll => 'Todos';
@@ -5530,7 +5530,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get cashbackUiLimits =>
-      'Contagens por base/filial. Coorte e primeiro uso consideram resgates brutos, mesmo com estorno posterior. Valores por situação são nominais, não saldos. Celular preenchido não garante contato válido.';
+      'Contagens por base/filial. Coorte e primeiro uso consideram resgates brutos, mesmo com estorno posterior. Valores por situação são nominais, não saldos. Telefone preenchido não garante contato válido.';
 
   @override
   String get cashbackUiIndicatorFlow => 'Fluxo de cashback';
@@ -5570,7 +5570,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get cashbackUiMetricReversed => 'Estornado';
 
   @override
-  String get cashbackUiMetricRedeemedNet => 'Resgatado líquido';
+  String get cashbackUiMetricRedeemedNet => 'Resgate';
 
   @override
   String get cashbackUiMetricCreditedCustomers => 'Clientes com crédito';
@@ -5726,6 +5726,93 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get cashbackGridOf => ' de ';
+
+  @override
+  String get cashbackPurchasesTitle => 'Compras com cashback';
+
+  @override
+  String get cashbackPurchasesAmount => 'Valor das vendas com cashback';
+
+  @override
+  String get cashbackPurchasesCount => 'Vendas com cashback';
+
+  @override
+  String get cashbackPurchasesTicket => 'Ticket médio com cashback';
+
+  @override
+  String get cashbackPurchasesCustomers => 'Clientes identificados';
+
+  @override
+  String get cashbackPurchasesUsed => 'Cashback utilizado';
+
+  @override
+  String get cashbackPurchasesOther => 'Pagamentos por outros meios';
+
+  @override
+  String get cashbackPurchasesAdditional => 'Indicadores complementares';
+
+  @override
+  String get cashbackPurchasesUnidentified => 'Vendas sem cliente identificado';
+
+  @override
+  String get cashbackPurchasesPerCustomer => 'Compras por cliente';
+
+  @override
+  String get cashbackPurchasesSpend => 'Gasto médio por cliente';
+
+  @override
+  String get cashbackPurchasesShare => 'Participação do cashback';
+
+  @override
+  String get cashbackPurchasesHelp =>
+      'Ticket médio = valor das vendas ÷ quantidade de vendas. Indicadores por cliente consideram somente clientes identificados. O uso de cashback não comprova que ele causou a compra.';
+
+  @override
+  String get cashbackPurchasesPaymentsHelp =>
+      'Pagamentos líquidos de troco, conforme o rateio dos relatórios de formas de pagamento. Vendas efetivas com geração financeira e cashback líquido positivo; pré-vendas não são incluídas.';
+
+  @override
+  String get cashbackPurchasesMismatch =>
+      'Há vendas com diferença entre valor vendido e pagamentos conciliados. Confira as parcelas, estornos e troco antes de interpretar a composição dos pagamentos.';
+
+  @override
+  String get cashbackPurchasesPartial =>
+      'O período inclui o dia corrente ou datas futuras: os dados ainda são parciais.';
+
+  @override
+  String get cashbackPurchasesSalesChart => 'Valor vendido por mês';
+
+  @override
+  String get cashbackPurchasesCountChart => 'Quantidade de vendas por mês';
+
+  @override
+  String get cashbackPurchasesTicketChart => 'Ticket médio por mês';
+
+  @override
+  String get cashbackPurchasesPaymentsChart =>
+      'Composição dos pagamentos por mês';
+
+  @override
+  String get cashbackPurchasesList => 'Vendas com cashback — detalhes';
+
+  @override
+  String get cashbackPurchasesSearch => 'Buscar cliente ou código da venda';
+
+  @override
+  String get cashbackPurchasesListHelp =>
+      'A busca e a ordenação afetam somente esta lista. Cards e gráficos representam todo o período selecionado.';
+
+  @override
+  String get cashbackPurchasesSort => 'Ordenar por';
+
+  @override
+  String get cashbackPurchasesDate => 'Data da venda';
+
+  @override
+  String get cashbackPurchasesSale => 'Venda';
+
+  @override
+  String get cashbackPurchasesDifference => 'Diferença de conciliação';
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -11118,7 +11205,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get cashbackResourceUnavailable =>
-      'Cashback não disponível nesta base.';
+      'Esta filial não possui as tabelas necessárias para consultar o Cashback. Selecione outra filial ou peça ao responsável pelo sistema que verifique a disponibilidade do recurso.';
 
   @override
   String get cashbackIncompatibleSchema =>
@@ -11184,7 +11271,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get cashbackUiSearch => 'Buscar cliente';
 
   @override
-  String get cashbackUiMobile => 'Celular preenchido';
+  String get cashbackUiMobile => 'Telefone preenchido';
 
   @override
   String get cashbackUiAll => 'Todos';
@@ -11247,7 +11334,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get cashbackUiLimits =>
-      'Contagens por base/filial. Coorte e primeiro uso consideram resgates brutos, mesmo com estorno posterior. Valores por situação são nominais, não saldos. Celular preenchido não garante contato válido.';
+      'Contagens por base/filial. Coorte e primeiro uso consideram resgates brutos, mesmo com estorno posterior. Valores por situação são nominais, não saldos. Telefone preenchido não garante contato válido.';
 
   @override
   String get cashbackUiIndicatorFlow => 'Fluxo de cashback';
@@ -11287,7 +11374,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get cashbackUiMetricReversed => 'Estornado';
 
   @override
-  String get cashbackUiMetricRedeemedNet => 'Resgatado líquido';
+  String get cashbackUiMetricRedeemedNet => 'Resgate';
 
   @override
   String get cashbackUiMetricCreditedCustomers => 'Clientes com crédito';
@@ -11443,4 +11530,91 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get cashbackGridOf => ' de ';
+
+  @override
+  String get cashbackPurchasesTitle => 'Compras com cashback';
+
+  @override
+  String get cashbackPurchasesAmount => 'Valor das vendas com cashback';
+
+  @override
+  String get cashbackPurchasesCount => 'Vendas com cashback';
+
+  @override
+  String get cashbackPurchasesTicket => 'Ticket médio com cashback';
+
+  @override
+  String get cashbackPurchasesCustomers => 'Clientes identificados';
+
+  @override
+  String get cashbackPurchasesUsed => 'Cashback utilizado';
+
+  @override
+  String get cashbackPurchasesOther => 'Pagamentos por outros meios';
+
+  @override
+  String get cashbackPurchasesAdditional => 'Indicadores complementares';
+
+  @override
+  String get cashbackPurchasesUnidentified => 'Vendas sem cliente identificado';
+
+  @override
+  String get cashbackPurchasesPerCustomer => 'Compras por cliente';
+
+  @override
+  String get cashbackPurchasesSpend => 'Gasto médio por cliente';
+
+  @override
+  String get cashbackPurchasesShare => 'Participação do cashback';
+
+  @override
+  String get cashbackPurchasesHelp =>
+      'Ticket médio = valor das vendas ÷ quantidade de vendas. Indicadores por cliente consideram somente clientes identificados. O uso de cashback não comprova que ele causou a compra.';
+
+  @override
+  String get cashbackPurchasesPaymentsHelp =>
+      'Pagamentos líquidos de troco, conforme o rateio dos relatórios de formas de pagamento. Vendas efetivas com geração financeira e cashback líquido positivo; pré-vendas não são incluídas.';
+
+  @override
+  String get cashbackPurchasesMismatch =>
+      'Há vendas com diferença entre valor vendido e pagamentos conciliados. Confira as parcelas, estornos e troco antes de interpretar a composição dos pagamentos.';
+
+  @override
+  String get cashbackPurchasesPartial =>
+      'O período inclui o dia corrente ou datas futuras: os dados ainda são parciais.';
+
+  @override
+  String get cashbackPurchasesSalesChart => 'Valor vendido por mês';
+
+  @override
+  String get cashbackPurchasesCountChart => 'Quantidade de vendas por mês';
+
+  @override
+  String get cashbackPurchasesTicketChart => 'Ticket médio por mês';
+
+  @override
+  String get cashbackPurchasesPaymentsChart =>
+      'Composição dos pagamentos por mês';
+
+  @override
+  String get cashbackPurchasesList => 'Vendas com cashback — detalhes';
+
+  @override
+  String get cashbackPurchasesSearch => 'Buscar cliente ou código da venda';
+
+  @override
+  String get cashbackPurchasesListHelp =>
+      'A busca e a ordenação afetam somente esta lista. Cards e gráficos representam todo o período selecionado.';
+
+  @override
+  String get cashbackPurchasesSort => 'Ordenar por';
+
+  @override
+  String get cashbackPurchasesDate => 'Data da venda';
+
+  @override
+  String get cashbackPurchasesSale => 'Venda';
+
+  @override
+  String get cashbackPurchasesDifference => 'Diferença de conciliação';
 }

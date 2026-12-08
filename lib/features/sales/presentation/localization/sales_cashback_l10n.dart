@@ -6,6 +6,7 @@ String cashbackIndicatorLabel(
   CashbackIndicator value,
   AppLocalizations l10n,
 ) => switch (value) {
+  CashbackIndicator.purchases => l10n.cashbackPurchasesTitle,
   CashbackIndicator.flow => l10n.cashbackUiIndicatorFlow,
   CashbackIndicator.balance => l10n.cashbackUiIndicatorBalance,
   CashbackIndicator.customers => l10n.cashbackUiIndicatorCustomers,

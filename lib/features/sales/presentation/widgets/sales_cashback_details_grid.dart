@@ -30,16 +30,21 @@ class SalesCashbackDetailsGrid extends StatelessWidget {
     final customers = c.customers;
     final review = c.review;
     final count = customers?.items.length ?? review?.items.length ?? 0;
+    final layoutRows = c.total > c.pageSize ? c.pageSize : count;
     return AppSectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          SizedBox(
+            height: 4,
+            child: c.loading ? const LinearProgressIndicator() : null,
+          ),
           LayoutBuilder(
             builder: (context, constraints) {
               final style = AppReportViewerStyle(
-                gridHeight: count == 0
+                gridHeight: layoutRows == 0
                     ? 200
-                    : (64 + count * 56 + 20).toDouble().clamp(
+                    : (64 + layoutRows * 56 + 20).toDouble().clamp(
                         0,
                         (MediaQuery.sizeOf(context).height * .6).clamp(
                           300.0,
@@ -54,7 +59,7 @@ class SalesCashbackDetailsGrid extends StatelessWidget {
               );
               if (customers != null) {
                 return AppReportGrid<CashbackCustomer>(
-                  key: ValueKey('customers/${c.agentId}/${c.page}'),
+                  key: ValueKey('customers/${c.agentId}/${c.displayedPage}'),
                   rows: customers.items,
                   style: style,
                   availableWidth: constraints.maxWidth,
@@ -103,14 +108,6 @@ class SalesCashbackDetailsGrid extends StatelessWidget {
                       sortable: false,
                     ),
                     AppReportColumn(
-                      key: 'items',
-                      label: l.cashbackUiMetricItems,
-                      valueGetter: (r) => r.expiringItems,
-                      width: 90,
-                      alignment: AppReportColumnAlignment.end,
-                      sortable: false,
-                    ),
-                    AppReportColumn(
                       key: 'mobile',
                       label: l.cashbackUiMobile,
                       valueGetter: (r) =>
@@ -122,7 +119,7 @@ class SalesCashbackDetailsGrid extends StatelessWidget {
                 );
               }
               return AppReportGrid<CashbackReviewItem>(
-                key: ValueKey('review/${c.agentId}/${c.page}'),
+                key: ValueKey('review/${c.agentId}/${c.displayedPage}'),
                 rows: review?.items ?? const [],
                 style: style,
                 availableWidth: constraints.maxWidth,
@@ -181,11 +178,13 @@ class SalesCashbackDetailsGrid extends StatelessWidget {
           ),
           SizedBox(height: context.appTokens.gapMd),
           AppTablePaginationFooter(
-            currentPage: c.page,
+            currentPage: c.displayedPage,
             totalPages: c.lastPage,
             pageSize: c.pageSize,
-            rangeStart: count == 0 ? 0 : (c.page - 1) * c.pageSize + 1,
-            rangeEnd: count == 0 ? 0 : (c.page - 1) * c.pageSize + count,
+            rangeStart: count == 0 ? 0 : (c.displayedPage - 1) * c.pageSize + 1,
+            rangeEnd: count == 0
+                ? 0
+                : (c.displayedPage - 1) * c.pageSize + count,
             totalItems: c.total,
             entityLabel: l.cashbackGridRecords(c.total),
             showingLabelPrefix: l.cashbackGridShowing,

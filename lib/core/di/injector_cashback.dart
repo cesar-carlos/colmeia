@@ -4,8 +4,10 @@ import 'package:colmeia/features/agent_queries/application/orchestration/agent_q
 import 'package:colmeia/features/agent_queries/application/orchestration/agent_query_plan_builder.dart';
 import 'package:colmeia/features/agent_queries/data/cashback/cashback_details_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/cashback/cashback_execution.dart';
+import 'package:colmeia/features/agent_queries/data/cashback/cashback_purchases_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/cashback/cashback_summary_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_consolidated.dart';
+import 'package:colmeia/features/agent_queries/domain/cashback/cashback_purchases.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_repositories.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_query_target_resolver.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
@@ -26,6 +28,9 @@ void registerInjectorCashback(GetIt sl) {
   );
   sl.registerLazySingleton<CashbackDetailsRepository>(
     () => CashbackDetailsRepositoryImpl(sl<CashbackQueryExecution>()),
+  );
+  sl.registerLazySingleton<CashbackPurchasesRepository>(
+    () => CashbackPurchasesRepositoryImpl(sl<CashbackQueryExecution>()),
   );
   sl.registerFactory<LoadCashbackAcrossAgents>(
     () => LoadCashbackAcrossAgents(

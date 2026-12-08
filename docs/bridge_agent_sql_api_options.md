@@ -427,7 +427,7 @@ cancela trabalhos e impede publicação tardia, inclusive da consolidação.
   como o início do dia seguinte. Datas com horário não são arredondadas.
 - Saldo e clientes recebem `expiryDays` (1–365; padrão 7). Coorte recebe
   `observationDays` (1–365; padrão 7). Posição atual não aceita período histórico.
-- Clientes aceitam busca literal por nome/código, presença de celular e
+- Clientes aceitam busca literal por nome/código, presença de telefone e
   ordenação tipada. Conferência aceita conjunto de motivos e ordenação tipada.
 - Página começa em 1, padrão 20 linhas, máximo 500. Filtros precedem `COUNT` e
   `ROW_NUMBER`; uma página vazia ainda retorna o total. Não há paginação global
@@ -494,7 +494,7 @@ offline e não há persistência de fatos novos de cashback.
   operações reconheceram `cashbackResourceUnavailable`; os cenários de dados
   foram marcados como skipped, não como comprovação dos indicadores financeiros.
 - Essa execução revelou a incompatibilidade de `CURRENT DATE`; a implementação
-  usa `CAST(CURRENT_TIMESTAMP AS DATE)` e teste de celular sem `LENGTH`.
+  usa `CAST(CURRENT_TIMESTAMP AS DATE)` e teste de telefone sem `LENGTH`.
 - Em 08/12/2026, após trocar a base do agente E2E, o catálogo autorizado
   confirmou `isHubConnected=true` e `status=active`. A leitura limitada de
   `Customizado.Cashback` confirmou acesso real à tabela.
@@ -571,7 +571,7 @@ remove a qualificação de estimativa da consulta de saldo no vencimento.
   usam as séries retornadas, sem somar clientes distintos de meses diferentes.
 - Históricos recebem período inclusivo. Posição atual usa a referência do banco.
   Janela de vencimento e observação aceitam 1–365 dias (padrão sete). Clientes
-  aceitam busca e filtro de celular; as duas listas paginam no banco (20 itens).
+  aceitam busca e filtro de telefone; as duas listas paginam no banco (20 itens).
 - Cards exibem valores nulos como indisponíveis, sem convertê-los em zero.
   Data de referência, coleta e limitações dos indicadores aparecem na página.
   Ausência das tabelas, schema incompatível e falhas de conexão reutilizam a
@@ -625,7 +625,7 @@ remove a qualificação de estimativa da consulta de saldo no vencimento.
   ajustar vencimentos para 30 dias não altera silenciosamente a coorte de sete
   dias. Saldo e clientes compartilham apenas a janela de vencimento.
 - Reselecionar o indicador atual preserva os filtros e não dispara outra consulta.
-  Logout/troca de usuário limpa busca de clientes, filtro de celular, janelas e
+  Logout/troca de usuário limpa busca de clientes, filtro de telefone, janelas e
   página. Dados continuam protegidos pelo cancelamento e controle de geração.
 - Quando uma alteração no ERP reduz o total e elimina a página solicitada,
   clientes e conferência voltam à última página válida (primeira quando total
@@ -695,3 +695,82 @@ retorno estável. Verificados escopo 1/1, total constante e ausência de
 sobreposição; a identidade dos itens de conferência inclui o motivo.
 Dois E2E e 28 testes locais passaram; analyzer sem diagnósticos. A navegação
 real foi validada nos repositórios, separadamente da prévia visual.
+
+### Cashback unavailable message — 2026-12-08
+
+The agent can sanitize technical driver text and omit the missing object's name
+while preserving `odbc_sql_state`. Cashback now accepts explicit `42S02`
+(table/view absent) and `42S22` (column absent), in addition to the existing
+restricted object-name diagnostics. Contradictory structured/text kinds and known
+conflicting native codes are not reclassified. Generic `42000`/`HY000`, policy,
+authorization and timeout failures do not imply missing Cashback tables.
+
+The UI uses the localized informational “Cashback indisponível” message, explaining
+that the branch lacks required tables and suggesting another branch or contacting
+the system administrator. The sanitized English bridge message no longer overrides
+this mapped state. Both unary and batch-item mappings are covered by regression
+tests. The reported database was unavailable for direct reproduction; this change
+is based on the agent's versioned error contract and unit regression tests, not a
+new live verification of that database. No agent/server or SQL changes are required.
+
+### Compras com cashback — 08/12/2026
+
+O indicador está no seletor da página Cashback, com o mesmo seletor de Filial
+dos demais relatórios. `CashbackPurchasesRepository` entrega resumo e série
+mensal sem paginação, além de vendas paginadas no banco (20 por padrão, máximo
+500). O escopo exige usuário autorizado, agente e par empresa/filial; o agente
+é resolvido pela seleção visual e nunca é interpolado no SQL.
+
+O período usa `DataVenda`, início inclusivo e fim exclusivo calculado a partir
+do último dia inclusivo. A seleção exige `PreVenda = 'N'`, operação financeira
+e valor líquido positivo de parcelas vinculadas a `Vale.Origem = 'CB'`.
+As parcelas são agregadas antes da junção com o valor da venda, evitando contar
+a mesma compra várias vezes. O rateio de troco reutiliza a expressão do relatório
+de formas de pagamento. Outros pagamentos são somados das parcelas financeiras,
+não inferidos pela diferença do valor da venda; divergências são sinalizadas.
+
+Ticket médio = valor líquido das compras / quantidade de compras. Clientes são
+distintos no período, com código positivo; vendas sem identificação aparecem
+separadamente. Compras e gasto por cliente consideram somente vendas identificadas.
+Divisões sem denominador retornam ausência de valor. Esses indicadores descrevem
+compras que usaram cashback; não comprovam recompra, retenção ou receita incremental.
+
+A UI apresenta cards, gráficos mensais de valor, quantidade, ticket e pagamentos,
+e grid compartilhado com busca e ordenação no servidor. Busca afeta somente a lista.
+Paginar/ordenar/buscar preserva o resumo e o espaço do grid durante a consulta.
+Cancelamento e encerramento de sessão impedem publicação tardia. Erros de objetos
+ausentes seguem a classificação existente de disponibilidade; não dependem das
+tabelas `Customizado.Cashback`. Não houve expansão do agendador ou pacotes offline.
+
+Evidência real: E2E estrito no agente configurado, empresa 1 / filial 1,
+01/11/2026 a 08/12/2026, conferiu quatro vendas em dois grupos mensais. Foram
+validados totais financeiros e clientes distintos, duas páginas de dois itens sem
+duplicações, retorno à primeira página, busca e página vazia. A amostra não
+comprova todos os cenários de cancelamento/estorno/troco do ERP. A consulta auxiliar
+ao catálogo `SYS` expirou e não foi usada como evidência de estrutura completa.
+Nenhuma alteração foi feita no banco, no agente ou no Plug Server.
+
+Validação local desta entrega: 70 testes focados de Cashback passaram, assim como
+o E2E estrito de compras. Compilações Web, Windows debug e Android debug concluídas.
+Android emitiu avisos de atualização futura de AGP/Kotlin/plugins; não houve
+migração dessas dependências nesta feature.
+
+Revisão visual (08/12/2026): prévia local com widgets/controller reais e
+repositórios fictícios, em desktop (1280 px) e celular (390 px), dark/light.
+Conferidos cards, gráficos, filtros de filial/período, aplicação e cancelamento,
+busca sem resultados, limpeza, ordenação, rolagem horizontal e paginação 1/2.
+O rodapé manteve a posição ao trocar páginas. Corrigidos os rótulos mensais muito
+próximos no celular (MM/aa), adicionada ação localizada para limpar a busca e
+sincronizado o campo quando o filtro aplicado muda, sem apagar texto ainda em edição.
+Analyzer dos componentes sem diagnósticos, 70 testes focados passaram e hot reload
+concluído. O E2E real foi repetido com sucesso (quatro vendas, duas páginas de dois
+itens); essa evidência é separada da navegação visual com dados fictícios.
+
+Clientes a vencer: o indicador de contato preenchido consulta `Cliente.Telefone`,
+não `Cliente.Celular`, incluindo filtros de presença/ausência. A UI usa
+“Telefone preenchido”. O alias interno `TemCelular` e os nomes de contrato
+`hasMobile`/`CashbackMobileFilter` foram preservados por compatibilidade; representam
+a presença de telefone (após remover espaços), sem retornar o número.
+Validação: 58 testes locais e os dois E2E de detalhes passaram; clientes
+retornaram 37 registros com paginação estável usando o campo Telefone.
+Analyzer sem diagnósticos.

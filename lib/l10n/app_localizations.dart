@@ -8772,7 +8772,7 @@ abstract class AppLocalizations {
   /// No description provided for @cashbackResourceUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'Cashback is not available in this database.'**
+  /// **'This branch does not have the database tables required for Cashback. Select another branch or ask your system administrator to check whether this feature is available.'**
   String get cashbackResourceUnavailable;
 
   /// No description provided for @cashbackIncompatibleSchema.
@@ -8892,7 +8892,7 @@ abstract class AppLocalizations {
   /// No description provided for @cashbackUiMobile.
   ///
   /// In en, this message translates to:
-  /// **'Mobile filled in'**
+  /// **'Phone filled in'**
   String get cashbackUiMobile;
 
   /// No description provided for @cashbackUiAll.
@@ -9012,7 +9012,7 @@ abstract class AppLocalizations {
   /// No description provided for @cashbackUiLimits.
   ///
   /// In en, this message translates to:
-  /// **'Counts per database/branch. Cohort and first use include gross redemptions, even if later reversed. Status values are nominal, not balances. A filled mobile field does not guarantee a valid contact.'**
+  /// **'Counts per database/branch. Cohort and first use include gross redemptions, even if later reversed. Status values are nominal, not balances. A filled phone field does not guarantee a valid contact.'**
   String get cashbackUiLimits;
 
   /// No description provided for @cashbackUiIndicatorFlow.
@@ -9090,7 +9090,7 @@ abstract class AppLocalizations {
   /// No description provided for @cashbackUiMetricRedeemedNet.
   ///
   /// In en, this message translates to:
-  /// **'Net redeemed'**
+  /// **'Redemption'**
   String get cashbackUiMetricRedeemedNet;
 
   /// No description provided for @cashbackUiMetricCreditedCustomers.
@@ -9338,6 +9338,168 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **' of '**
   String get cashbackGridOf;
+
+  /// No description provided for @cashbackPurchasesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Purchases with cashback'**
+  String get cashbackPurchasesTitle;
+
+  /// No description provided for @cashbackPurchasesAmount.
+  ///
+  /// In en, this message translates to:
+  /// **'Sales value with cashback'**
+  String get cashbackPurchasesAmount;
+
+  /// No description provided for @cashbackPurchasesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Sales with cashback'**
+  String get cashbackPurchasesCount;
+
+  /// No description provided for @cashbackPurchasesTicket.
+  ///
+  /// In en, this message translates to:
+  /// **'Average ticket with cashback'**
+  String get cashbackPurchasesTicket;
+
+  /// No description provided for @cashbackPurchasesCustomers.
+  ///
+  /// In en, this message translates to:
+  /// **'Identified customers'**
+  String get cashbackPurchasesCustomers;
+
+  /// No description provided for @cashbackPurchasesUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cashback used'**
+  String get cashbackPurchasesUsed;
+
+  /// No description provided for @cashbackPurchasesOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Other payments'**
+  String get cashbackPurchasesOther;
+
+  /// No description provided for @cashbackPurchasesAdditional.
+  ///
+  /// In en, this message translates to:
+  /// **'Additional indicators'**
+  String get cashbackPurchasesAdditional;
+
+  /// No description provided for @cashbackPurchasesUnidentified.
+  ///
+  /// In en, this message translates to:
+  /// **'Sales without identified customer'**
+  String get cashbackPurchasesUnidentified;
+
+  /// No description provided for @cashbackPurchasesPerCustomer.
+  ///
+  /// In en, this message translates to:
+  /// **'Purchases per customer'**
+  String get cashbackPurchasesPerCustomer;
+
+  /// No description provided for @cashbackPurchasesSpend.
+  ///
+  /// In en, this message translates to:
+  /// **'Average spend per customer'**
+  String get cashbackPurchasesSpend;
+
+  /// No description provided for @cashbackPurchasesShare.
+  ///
+  /// In en, this message translates to:
+  /// **'Cashback share'**
+  String get cashbackPurchasesShare;
+
+  /// No description provided for @cashbackPurchasesHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Average ticket = sales value ÷ sales count. Customer indicators include identified customers only. Cashback use does not prove that it caused a purchase.'**
+  String get cashbackPurchasesHelp;
+
+  /// No description provided for @cashbackPurchasesPaymentsHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Payments are net of allocated change, following payment-method reports. Completed financial sales with positive net cashback; pre-sales are excluded.'**
+  String get cashbackPurchasesPaymentsHelp;
+
+  /// No description provided for @cashbackPurchasesMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Some sales differ from their reconciled payments. Review installments, reversals and change before interpreting payment composition.'**
+  String get cashbackPurchasesMismatch;
+
+  /// No description provided for @cashbackPurchasesPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'The period includes today or future dates: data is still partial.'**
+  String get cashbackPurchasesPartial;
+
+  /// No description provided for @cashbackPurchasesSalesChart.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly sales value'**
+  String get cashbackPurchasesSalesChart;
+
+  /// No description provided for @cashbackPurchasesCountChart.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly sales count'**
+  String get cashbackPurchasesCountChart;
+
+  /// No description provided for @cashbackPurchasesTicketChart.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly average ticket'**
+  String get cashbackPurchasesTicketChart;
+
+  /// No description provided for @cashbackPurchasesPaymentsChart.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly payment composition'**
+  String get cashbackPurchasesPaymentsChart;
+
+  /// No description provided for @cashbackPurchasesList.
+  ///
+  /// In en, this message translates to:
+  /// **'Sales with cashback — details'**
+  String get cashbackPurchasesList;
+
+  /// No description provided for @cashbackPurchasesSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search customer or sale code'**
+  String get cashbackPurchasesSearch;
+
+  /// No description provided for @cashbackPurchasesListHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Search and sorting affect this list only. Cards and charts represent the entire selected period.'**
+  String get cashbackPurchasesListHelp;
+
+  /// No description provided for @cashbackPurchasesSort.
+  ///
+  /// In en, this message translates to:
+  /// **'Sort by'**
+  String get cashbackPurchasesSort;
+
+  /// No description provided for @cashbackPurchasesDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Sale date'**
+  String get cashbackPurchasesDate;
+
+  /// No description provided for @cashbackPurchasesSale.
+  ///
+  /// In en, this message translates to:
+  /// **'Sale'**
+  String get cashbackPurchasesSale;
+
+  /// No description provided for @cashbackPurchasesDifference.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconciliation difference'**
+  String get cashbackPurchasesDifference;
 }
 
 class _AppLocalizationsDelegate

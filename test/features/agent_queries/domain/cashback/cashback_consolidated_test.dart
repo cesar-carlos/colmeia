@@ -203,8 +203,8 @@ void main() {
       AppLocalizationsEn(),
     );
     expect(pt.category, AgentQueryFailureCategory.unavailable);
-    expect(pt.message, 'Cashback não disponível nesta base.');
-    expect(en.message, 'Cashback is not available in this database.');
+    expect(pt.message, AppLocalizationsPtBr().cashbackResourceUnavailable);
+    expect(en.message, AppLocalizationsEn().cashbackResourceUnavailable);
     expect(pt.showRetry, isTrue);
   });
 

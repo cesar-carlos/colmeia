@@ -5333,7 +5333,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get cashbackResourceUnavailable =>
-      'Cashback is not available in this database.';
+      'This branch does not have the database tables required for Cashback. Select another branch or ask your system administrator to check whether this feature is available.';
 
   @override
   String get cashbackIncompatibleSchema =>
@@ -5398,7 +5398,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cashbackUiSearch => 'Find customer';
 
   @override
-  String get cashbackUiMobile => 'Mobile filled in';
+  String get cashbackUiMobile => 'Phone filled in';
 
   @override
   String get cashbackUiAll => 'All';
@@ -5459,7 +5459,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get cashbackUiLimits =>
-      'Counts per database/branch. Cohort and first use include gross redemptions, even if later reversed. Status values are nominal, not balances. A filled mobile field does not guarantee a valid contact.';
+      'Counts per database/branch. Cohort and first use include gross redemptions, even if later reversed. Status values are nominal, not balances. A filled phone field does not guarantee a valid contact.';
 
   @override
   String get cashbackUiIndicatorFlow => 'Cashback flow';
@@ -5499,7 +5499,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cashbackUiMetricReversed => 'Reversed';
 
   @override
-  String get cashbackUiMetricRedeemedNet => 'Net redeemed';
+  String get cashbackUiMetricRedeemedNet => 'Redemption';
 
   @override
   String get cashbackUiMetricCreditedCustomers => 'Customers credited';
@@ -5654,4 +5654,91 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get cashbackGridOf => ' of ';
+
+  @override
+  String get cashbackPurchasesTitle => 'Purchases with cashback';
+
+  @override
+  String get cashbackPurchasesAmount => 'Sales value with cashback';
+
+  @override
+  String get cashbackPurchasesCount => 'Sales with cashback';
+
+  @override
+  String get cashbackPurchasesTicket => 'Average ticket with cashback';
+
+  @override
+  String get cashbackPurchasesCustomers => 'Identified customers';
+
+  @override
+  String get cashbackPurchasesUsed => 'Cashback used';
+
+  @override
+  String get cashbackPurchasesOther => 'Other payments';
+
+  @override
+  String get cashbackPurchasesAdditional => 'Additional indicators';
+
+  @override
+  String get cashbackPurchasesUnidentified =>
+      'Sales without identified customer';
+
+  @override
+  String get cashbackPurchasesPerCustomer => 'Purchases per customer';
+
+  @override
+  String get cashbackPurchasesSpend => 'Average spend per customer';
+
+  @override
+  String get cashbackPurchasesShare => 'Cashback share';
+
+  @override
+  String get cashbackPurchasesHelp =>
+      'Average ticket = sales value ÷ sales count. Customer indicators include identified customers only. Cashback use does not prove that it caused a purchase.';
+
+  @override
+  String get cashbackPurchasesPaymentsHelp =>
+      'Payments are net of allocated change, following payment-method reports. Completed financial sales with positive net cashback; pre-sales are excluded.';
+
+  @override
+  String get cashbackPurchasesMismatch =>
+      'Some sales differ from their reconciled payments. Review installments, reversals and change before interpreting payment composition.';
+
+  @override
+  String get cashbackPurchasesPartial =>
+      'The period includes today or future dates: data is still partial.';
+
+  @override
+  String get cashbackPurchasesSalesChart => 'Monthly sales value';
+
+  @override
+  String get cashbackPurchasesCountChart => 'Monthly sales count';
+
+  @override
+  String get cashbackPurchasesTicketChart => 'Monthly average ticket';
+
+  @override
+  String get cashbackPurchasesPaymentsChart => 'Monthly payment composition';
+
+  @override
+  String get cashbackPurchasesList => 'Sales with cashback — details';
+
+  @override
+  String get cashbackPurchasesSearch => 'Search customer or sale code';
+
+  @override
+  String get cashbackPurchasesListHelp =>
+      'Search and sorting affect this list only. Cards and charts represent the entire selected period.';
+
+  @override
+  String get cashbackPurchasesSort => 'Sort by';
+
+  @override
+  String get cashbackPurchasesDate => 'Sale date';
+
+  @override
+  String get cashbackPurchasesSale => 'Sale';
+
+  @override
+  String get cashbackPurchasesDifference => 'Reconciliation difference';
 }

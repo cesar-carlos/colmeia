@@ -13,6 +13,7 @@ import 'package:colmeia/features/agent_queries/application/usecases/load_produto
 import 'package:colmeia/features/agent_queries/application/usecases/load_produto_vendido_tendencia_de_venda_screen_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_produto_vendido_tendencia_de_venda_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_ranking_produtos_faturamento_use_case.dart';
+import 'package:colmeia/features/agent_queries/domain/cashback/cashback_purchases.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_repositories.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_query_target_resolver.dart';
@@ -124,6 +125,7 @@ List<RouteBase> buildSalesRoutes() {
               branches: getIt<LoadCadastroFilialPageUseCase>(),
               summaries: getIt<CashbackSummaryRepository>(),
               details: getIt<CashbackDetailsRepository>(),
+              purchases: getIt<CashbackPurchasesRepository>(),
               events: getIt<AuthSessionEvents>(),
               cancelBinder: _wireSalesAgentSqlRelayCancel,
             ),

@@ -1,5 +1,6 @@
 enum CashbackIndicator {
   flow,
+  purchases,
   balance,
   customers,
   cohort,
@@ -77,6 +78,17 @@ class CashbackDescriptor {
     if (indicator == CashbackIndicator.situations) 'nominalValueIsNotBalance',
   ];
   List<String> get columns => switch (indicator) {
+    CashbackIndicator.purchases => [
+      'saleId',
+      'date',
+      'customerId',
+      'customerName',
+      'amount',
+      'cashback',
+      'otherPayments',
+      'reconciliationDifference',
+      'cashbackPercent',
+    ],
     CashbackIndicator.customers => [
       'branch',
       'customerId',
@@ -120,6 +132,7 @@ class CashbackDescriptor {
     if (indicator == CashbackIndicator.reviewItems ||
         indicator == CashbackIndicator.reviewSummary)
       'reasons',
+    if (indicator == CashbackIndicator.purchases) 'search',
     if (paged) ...['page', 'pageSize', 'sort', 'direction'],
   ];
 }
@@ -129,6 +142,19 @@ abstract final class CashbackCatalog {
   static const _mov = 'Customizado.CashbackMovimento';
   static const _saldo = 'Customizado.CashbackValeSaldo';
   static const entries = <CashbackDescriptor>[
+    CashbackDescriptor(
+      CashbackIndicator.purchases,
+      CashbackTemporalKind.historical,
+      [],
+      {
+        'ProdutoVendido',
+        'ParcelaProdutoVendido',
+        'Vale',
+        'ProdutoVendidoTrocoFormaPagamento',
+        'TipoOperacaoSaida',
+      },
+      paged: true,
+    ),
     CashbackDescriptor(
       CashbackIndicator.flow,
       CashbackTemporalKind.historical,

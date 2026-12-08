@@ -5,6 +5,7 @@ import 'package:colmeia/features/agent_queries/domain/cashback/cashback_results.
 import 'package:colmeia/features/sales/presentation/controllers/sales_cashback_controller.dart';
 import 'package:colmeia/features/sales/presentation/localization/sales_cashback_l10n.dart';
 import 'package:colmeia/features/sales/presentation/widgets/sales_cashback_details_grid.dart';
+import 'package:colmeia/features/sales/presentation/widgets/sales_cashback_purchases_results.dart';
 import 'package:colmeia/l10n/app_localizations.dart';
 import 'package:colmeia/shared/design_system/app_colors.dart';
 import 'package:colmeia/shared/design_system/app_theme_tokens.dart';
@@ -22,6 +23,9 @@ class SalesCashbackResults extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
+    if (c.indicator == CashbackIndicator.purchases) {
+      return SalesCashbackPurchasesResults(controller: c);
+    }
     final l = AppLocalizations.of(context);
     final gap = SizedBox(height: context.appTokens.gapMd);
     final number = NumberFormat.decimalPatternDigits(
@@ -108,9 +112,11 @@ class SalesCashbackResults extends StatelessWidget {
                   ),
                   tooltipMessage: l.cashbackUiCohortCalculation,
                 ),
-              for (final metric in row.metrics.entries)
+              for (final metric in row.metrics.entries.where(
+                (entry) => entry.key != CashbackMetric.redeemedGross,
+              ))
                 AppMetricStatCard(
-                  leading: const Icon(Icons.card_giftcard_outlined),
+                  leading: Icon(_metricIcon(metric.key)),
                   label: cashbackMetricLabel(metric.key, l),
                   value: value(
                     metric.value,
@@ -190,6 +196,34 @@ class SalesCashbackResults extends StatelessWidget {
       ],
     );
   }
+
+  IconData _metricIcon(CashbackMetric metric) => switch (metric) {
+    CashbackMetric.generated => Icons.card_giftcard_outlined,
+    CashbackMetric.redeemedGross => Icons.payments_outlined,
+    CashbackMetric.reversed => Icons.undo_outlined,
+    CashbackMetric.redeemedNet => Icons.redeem_outlined,
+    CashbackMetric.creditedCustomers => Icons.person_add_alt_outlined,
+    CashbackMetric.redeemedCustomers => Icons.how_to_reg_outlined,
+    CashbackMetric.balance => Icons.account_balance_wallet_outlined,
+    CashbackMetric.expiringBalance => Icons.hourglass_bottom_outlined,
+    CashbackMetric.expiringCustomers => Icons.person_search_outlined,
+    CashbackMetric.today => Icons.today_outlined,
+    CashbackMetric.nextSevenDays => Icons.date_range_outlined,
+    CashbackMetric.eightToThirtyDays => Icons.calendar_month_outlined,
+    CashbackMetric.afterThirtyDays => Icons.event_outlined,
+    CashbackMetric.noExpiry => Icons.all_inclusive,
+    CashbackMetric.observedCustomers => Icons.groups_outlined,
+    CashbackMetric.participatingCustomers => Icons.how_to_reg_outlined,
+    CashbackMetric.sampleItems => Icons.fact_check_outlined,
+    CashbackMetric.totalDays => Icons.timelapse_outlined,
+    CashbackMetric.minDays => Icons.hourglass_top_outlined,
+    CashbackMetric.maxDays => Icons.hourglass_bottom_outlined,
+    CashbackMetric.leftoverItems => Icons.inventory_2_outlined,
+    CashbackMetric.leftoverBalance => Icons.savings_outlined,
+    CashbackMetric.items => Icons.receipt_long_outlined,
+    CashbackMetric.nominalValue => Icons.payments_outlined,
+    CashbackMetric.expiredItems => Icons.event_busy_outlined,
+  };
 
   String _category(String category, AppLocalizations l) {
     for (final reason in CashbackReviewReason.values) {

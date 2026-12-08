@@ -3,6 +3,25 @@
 Windows and Android release workflow. Web builds and hosting are documented
 in the [Web guide](web_guide.md). Native iOS releases are discontinued.
 
+## Version 1.8.0+43 — 2026-12-08
+
+Adds Purchases with cashback: revenue, average ticket, monthly charts and a
+server-paginated sales list, using the existing authorized branch selector.
+Customer expiry queries now inspect Cliente.Telefone and display Phone filled in.
+Cashback pagination preserves scroll position, metric icons are differentiated,
+and missing optional schemas receive actionable messages. Gross redemption and
+customer item-count displays were removed; net redemption is labelled Resgate.
+The overview summary now distributes its three remaining metrics evenly.
+
+Real repository tests verified purchases and customer pagination. Visual checks
+covered light/dark desktop/mobile using fixtures; these are separate from live SQL
+evidence. ERP expiration estimates remain excluded from the UI. See the Agent SQL
+options and Web guide for validation details and deployment evidence.
+
+Release preparation passed formatting (2,478 files), 60 tooling tests, 31
+installer tests, the production Web build and all eight PWA browser/worker tests.
+The build uses local Flutter 3.50.2; tagged CI uses the repository-pinned SDK.
+
 ## Version 1.7.0+42 — 2026-12-08
 
 Adds Cashback reports with authorized branch selection, summary indicators,

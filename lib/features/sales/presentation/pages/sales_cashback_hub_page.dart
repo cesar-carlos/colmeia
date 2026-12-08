@@ -71,7 +71,7 @@ class _SalesCashbackHubPageState extends State<SalesCashbackHubPage> {
             controller: c,
           ),
           SizedBox(height: t.gapMd),
-          if (c.loading) const SalesCashbackLoading(),
+          if (c.loading && c.metadata == null) const SalesCashbackLoading(),
           if (error != null && !error.suppressPanel)
             AppInlineErrorPanel(
               title: error.title,
@@ -80,7 +80,7 @@ class _SalesCashbackHubPageState extends State<SalesCashbackHubPage> {
               retryLabel: l.cashbackUiApply,
               onRetry: error.showRetry ? () => unawaited(c.retry()) : null,
             ),
-          if (!c.loading && error == null) ...[
+          if ((!c.loading || c.metadata != null) && error == null) ...[
             if (c.branch == null)
               Text(l.cashbackUiChoose)
             else

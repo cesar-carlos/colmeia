@@ -11,18 +11,19 @@ double _twoLineLabelBlockHeight(TextStyle labelStyle, TextScaler scaler) {
   return scaler.scale(fontSize) * heightFactor * 2;
 }
 
-/// KPI tiles from [AppReportSummaryItem] in a **two-column** grid that always
-/// stretches to the card’s inner width (same edge alignment as other section
-/// cards on narrow and wide layouts).
+/// KPI tiles with two columns on narrow layouts and configurable wide columns.
+/// Rows stretch to the card's inner width.
 class AppReportSummaryBar extends StatelessWidget {
   const AppReportSummaryBar({
     required this.items,
     super.key,
     this.color,
-  });
+    this.wideColumnCount = 4,
+  }) : assert(wideColumnCount > 0, 'wideColumnCount must be positive');
 
   final List<AppReportSummaryItem> items;
   final Color? color;
+  final int wideColumnCount;
 
   static List<Widget> _summaryGridRows({
     required List<AppReportSummaryItem> items,
@@ -72,7 +73,9 @@ class AppReportSummaryBar extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final crossAxisCount = constraints.maxWidth >= 600 ? 4 : 2;
+          final crossAxisCount = constraints.maxWidth >= 600
+              ? wideColumnCount
+              : 2;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: _summaryGridRows(

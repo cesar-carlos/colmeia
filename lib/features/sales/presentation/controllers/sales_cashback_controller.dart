@@ -6,6 +6,7 @@ import 'package:colmeia/features/agent_queries/application/usecases/load_cadastr
 import 'package:colmeia/features/agent_queries/domain/agent_sql_rpc_failure_ui_key.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_catalog.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_filters.dart';
+import 'package:colmeia/features/agent_queries/domain/cashback/cashback_purchases.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_query.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_repositories.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_results.dart';
@@ -23,9 +24,11 @@ class SalesCashbackController extends ChangeNotifier {
     required this._summaries,
     required this._details,
     required AuthSessionEvents events,
+    CashbackPurchasesRepository? purchases,
     this._cancelBinder,
     DateTime? now,
   }) {
+    _purchases = purchases;
     _eventSource = events;
     final today = now ?? DateTime.now();
     end = DateTime(today.year, today.month, today.day);
@@ -40,6 +43,11 @@ class SalesCashbackController extends ChangeNotifier {
   final LoadCadastroFilialPageUseCase _branches;
   final CashbackSummaryRepository _summaries;
   final CashbackDetailsRepository _details;
+  CashbackPurchasesRepository? _purchases;
+  CashbackPurchasesSummary? purchasesSummary;
+  CashbackPageResult<CashbackSale>? sales;
+  CashbackSaleSort saleSort = CashbackSaleSort.date;
+  CashbackSortDirection saleDirection = CashbackSortDirection.descending;
   final AgentQueriesRelayCancelScopeBinder? _cancelBinder;
   late final StreamSubscription<AuthSessionEvent> _events;
   late final AuthSessionEvents _eventSource;
@@ -109,6 +117,7 @@ class SalesCashbackController extends ChangeNotifier {
             branches: _branches,
             summaries: _summaries,
             details: _details,
+            purchases: _purchases,
             events: _eventSource,
             cancelBinder: _cancelBinder,
             now: end,
@@ -127,6 +136,8 @@ class SalesCashbackController extends ChangeNotifier {
     agentId = source.agentId;
     branch = source.branch;
     indicator = source.indicator;
+    saleSort = source.saleSort;
+    saleDirection = source.saleDirection;
     start = source.start;
     end = source.end;
     _expiryDays = source._expiryDays;
@@ -172,11 +183,21 @@ class SalesCashbackController extends ChangeNotifier {
       CashbackCatalog.describe(indicator).temporalKind !=
       CashbackTemporalKind.current;
   bool get paged => CashbackCatalog.describe(indicator).paged;
-  int get total => customers?.totalCount ?? review?.totalCount ?? 0;
+  int get total =>
+      sales?.totalCount ?? customers?.totalCount ?? review?.totalCount ?? 0;
+  int get displayedPage =>
+      sales?.page.number ??
+      customers?.page.number ??
+      review?.page.number ??
+      page;
   int get pageSize => (const CashbackPage()).size;
   int get lastPage => total == 0 ? 1 : (total / pageSize).ceil();
   CashbackMetadata? get metadata =>
-      summary?.metadata ?? customers?.metadata ?? review?.metadata;
+      purchasesSummary?.metadata ??
+      sales?.metadata ??
+      summary?.metadata ??
+      customers?.metadata ??
+      review?.metadata;
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -185,17 +206,23 @@ class SalesCashbackController extends ChangeNotifier {
   bool _valid(int generation) =>
       !_disposed && generation == _generation && _user != null;
   void _clearResults() {
+    purchasesSummary = null;
+    sales = null;
     summary = null;
     customers = null;
     review = null;
     failure = null;
   }
 
-  int _begin() {
+  int _begin({bool preserveResults = false}) {
     _cancel?.cancelAll();
     _cancel = AgentQueriesCancelScope();
     _cancelBinder?.call(_cancel!);
-    _clearResults();
+    if (preserveResults) {
+      failure = null;
+    } else {
+      _clearResults();
+    }
     loading = true;
     _generation++;
     _notify();
@@ -365,6 +392,11 @@ class SalesCashbackController extends ChangeNotifier {
   Future<void> selectIndicator(CashbackIndicator value) async {
     if (value == indicator || !supported.contains(value)) return;
     indicator = value;
+    if (value == CashbackIndicator.purchases) {
+      start = DateTime(end.year, end.month);
+    }
+    saleSort = CashbackSaleSort.date;
+    saleDirection = CashbackSortDirection.descending;
     page = 1;
     search = '';
     mobile = CashbackMobileFilter.all;
@@ -388,6 +420,27 @@ class SalesCashbackController extends ChangeNotifier {
     await refresh();
   }
 
+  Future<void> setSaleSearch(String value) async {
+    if (loading ||
+        value.length > 200 ||
+        indicator != CashbackIndicator.purchases) {
+      return;
+    }
+    search = value.trim();
+    page = 1;
+    await _refresh(preserveResults: true, purchasesPageOnly: true);
+  }
+
+  Future<void> setSaleSort(CashbackSaleSort value) async {
+    if (loading || indicator != CashbackIndicator.purchases) return;
+    saleSort = value;
+    saleDirection = value == CashbackSaleSort.customer
+        ? CashbackSortDirection.ascending
+        : CashbackSortDirection.descending;
+    page = 1;
+    await _refresh(preserveResults: true, purchasesPageOnly: true);
+  }
+
   Future<void> setSearch(String value) async {
     search = value;
     page = 1;
@@ -403,7 +456,10 @@ class SalesCashbackController extends ChangeNotifier {
   Future<void> setPage(int value) async {
     if (loading || value == page || value < 1 || value > lastPage) return;
     page = value;
-    await refresh();
+    await _refresh(
+      preserveResults: true,
+      purchasesPageOnly: indicator == CashbackIndicator.purchases,
+    );
   }
 
   Future<void> retry() async {
@@ -428,9 +484,13 @@ class SalesCashbackController extends ChangeNotifier {
     await _refresh();
   }
 
-  Future<void> _refresh({bool recoverPage = true}) async {
+  Future<void> _refresh({
+    bool recoverPage = true,
+    bool preserveResults = false,
+    bool purchasesPageOnly = false,
+  }) async {
     if (_user == null || agentId == null || branch == null) return;
-    final generation = _begin();
+    final generation = _begin(preserveResults: preserveResults);
     final user = _user!;
     final id = agentId!;
     final scope = CashbackScope([branch!]);
@@ -449,7 +509,43 @@ class SalesCashbackController extends ChangeNotifier {
         bridgeTimeoutMs: 30000,
         forceRefresh: true,
       );
-      if (indicator == CashbackIndicator.customers) {
+      if (indicator == CashbackIndicator.purchases) {
+        final repo = _purchases;
+        if (repo == null) {
+          throw const ValidationFailure(
+            message: 'Purchases repository not configured',
+          );
+        }
+        final filter = CashbackPurchasesFilter(
+          branch: branch!,
+          period: history.period,
+        );
+        if (!purchasesPageOnly || purchasesSummary == null) {
+          final result = await repo.loadSummary(
+            execution: execution,
+            filter: filter,
+          );
+          if (!_valid(generation)) return;
+          result.fold(
+            (value) => purchasesSummary = value,
+            (error) => failure = error,
+          );
+          if (failure != null) return;
+        }
+        final result = await repo.loadSales(
+          execution: execution,
+          filter: CashbackSalesFilter(
+            purchases: filter,
+            page: CashbackPage(number: page),
+            search: search,
+            sort: saleSort,
+            direction: saleDirection,
+          ),
+        );
+        if (_valid(generation)) {
+          result.fold((value) => sales = value, (error) => failure = error);
+        }
+      } else if (indicator == CashbackIndicator.customers) {
         final result = await _details.loadCustomers(
           execution: execution,
           filter: CashbackCustomersFilter(
@@ -509,7 +605,11 @@ class SalesCashbackController extends ChangeNotifier {
           recoverPage &&
           page > lastPage) {
         page = lastPage;
-        await _refresh(recoverPage: false);
+        await _refresh(
+          recoverPage: false,
+          preserveResults: true,
+          purchasesPageOnly: indicator == CashbackIndicator.purchases,
+        );
       }
     } on AppFailure catch (error) {
       if (_valid(generation)) failure = error;
@@ -523,6 +623,11 @@ class SalesCashbackController extends ChangeNotifier {
       }
     } finally {
       if (_valid(generation)) {
+        if (failure != null) {
+          final error = failure;
+          _clearResults();
+          failure = error;
+        }
         loading = false;
         _notify();
       }

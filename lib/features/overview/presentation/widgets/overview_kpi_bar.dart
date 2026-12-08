@@ -18,6 +18,7 @@ class OverviewKpiBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppReportSummaryBar(
+      wideColumnCount: 3,
       items: <AppReportSummaryItem>[
         AppReportSummaryItem(
           label: l10n.overviewKpiTotalRevenue,
@@ -33,11 +34,6 @@ class OverviewKpiBar extends StatelessWidget {
           label: l10n.overviewKpiAvgTicket,
           value: AppBrFormatters.currency(kpis.averageTicket),
           icon: Icons.local_offer_outlined,
-        ),
-        AppReportSummaryItem(
-          label: l10n.overviewKpiPaymentMethodCount,
-          value: kpis.paymentMethodCount.toString(),
-          icon: Icons.credit_card_outlined,
         ),
       ],
     );

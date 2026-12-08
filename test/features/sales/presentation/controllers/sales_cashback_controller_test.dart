@@ -6,6 +6,7 @@ import 'package:colmeia/core/network/auth_session_events.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_cadastro_filial_page_use_case.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_catalog.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_filters.dart';
+import 'package:colmeia/features/agent_queries/domain/cashback/cashback_purchases.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_query.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_repositories.dart';
 import 'package:colmeia/features/agent_queries/domain/cashback/cashback_results.dart';
@@ -28,6 +29,8 @@ class _Branches extends Mock implements LoadCadastroFilialPageUseCase {}
 
 class _Summary extends Mock implements CashbackSummaryRepository {}
 
+class _Purchases extends Mock implements CashbackPurchasesRepository {}
+
 class _Details extends Mock implements CashbackDetailsRepository {}
 
 CashbackMetadata _meta(CashbackIndicator indicator) => CashbackMetadata(
@@ -45,6 +48,7 @@ void main() {
   late _Branches branches;
   late _Summary summaries;
   late _Details details;
+  late _Purchases purchases;
   late AuthSessionEvents events;
   late SalesCashbackController controller;
   final scope = CashbackScope([(companyId: 1, branchId: 1)]);
@@ -74,6 +78,21 @@ void main() {
     branches = _Branches();
     summaries = _Summary();
     details = _Details();
+    purchases = _Purchases();
+    registerFallbackValue(
+      CashbackPurchasesFilter(
+        branch: (companyId: 1, branchId: 1),
+        period: history.period,
+      ),
+    );
+    registerFallbackValue(
+      CashbackSalesFilter(
+        purchases: CashbackPurchasesFilter(
+          branch: (companyId: 1, branchId: 1),
+          period: history.period,
+        ),
+      ),
+    );
     events = AuthSessionEvents();
     when(
       () => targets.resolve(
@@ -151,6 +170,7 @@ void main() {
       branches: branches,
       summaries: summaries,
       details: details,
+      purchases: purchases,
       events: events,
       now: DateTime(2026, 12, 8),
     );
@@ -366,6 +386,123 @@ void main() {
     expect(filters.last.mobile, CashbackMobileFilter.present);
     expect(filters.last.balance.expiryDays, 30);
   });
+  test(
+    'keeps the displayed page during pagination and commits only on success',
+    () async {
+      await select();
+      await controller.selectIndicator(CashbackIndicator.customers);
+      final previous = controller.customers;
+      final pending =
+          Completer<AppResult<CashbackPageResult<CashbackCustomer>>>();
+      when(
+        () => details.loadCustomers(
+          execution: any(named: 'execution'),
+          filter: any(named: 'filter'),
+        ),
+      ).thenAnswer((_) => pending.future);
+      final change = controller.setPage(2);
+      expect(controller.loading, isTrue);
+      expect(controller.customers, same(previous));
+      expect(controller.displayedPage, 1);
+      await controller.setPage(1);
+      expect(controller.page, 2);
+      pending.complete(
+        Success(
+          CashbackPageResult(
+            metadata: _meta(CashbackIndicator.customers),
+            items: <CashbackCustomer>[],
+            totalCount: 37,
+            page: const CashbackPage(number: 2),
+          ),
+        ),
+      );
+      await change;
+      expect(controller.loading, isFalse);
+      expect(controller.displayedPage, 2);
+    },
+  );
+
+  test('pagination authorization rejection clears the retained page', () async {
+    await select();
+    await controller.selectIndicator(CashbackIndicator.customers);
+    when(
+      () => details.loadCustomers(
+        execution: any(named: 'execution'),
+        filter: any(named: 'filter'),
+      ),
+    ).thenAnswer(
+      (_) async => const Failure(AuthorizationFailure(message: 'revoked')),
+    );
+    await controller.setPage(2);
+    expect(controller.customers, isNull);
+    expect(controller.metadata, isNull);
+    expect(controller.failure, isA<AuthorizationFailure>());
+    expect(controller.loading, isFalse);
+  });
+
+  test('purchase pagination search and sorting retain summary without refetching it', () async {
+    final data = CashbackPurchasesSummary(
+      metadata: _meta(CashbackIndicator.purchases),
+      totals: const CashbackPurchaseTotals(
+        sales: 37,
+        amount: 3700,
+        customers: 20,
+        identifiedSales: 37,
+        identifiedAmount: 3700,
+        cashback: 370,
+        otherPayments: 3330,
+        unreconciledSales: 0,
+      ),
+      months: [],
+    );
+    when(
+      () => purchases.loadSummary(
+        execution: any(named: 'execution'),
+        filter: any(named: 'filter'),
+      ),
+    ).thenAnswer((_) async => Success(data));
+    when(
+      () => purchases.loadSales(
+        execution: any(named: 'execution'),
+        filter: any(named: 'filter'),
+      ),
+    ).thenAnswer(
+      (inv) async => Success(
+        CashbackPageResult(
+          metadata: _meta(CashbackIndicator.purchases),
+          items: <CashbackSale>[],
+          totalCount: 37,
+          page: (inv.namedArguments[#filter] as CashbackSalesFilter).page,
+        ),
+      ),
+    );
+    await select();
+    await controller.selectIndicator(CashbackIndicator.purchases);
+    await controller.setPage(2);
+    await controller.setSaleSearch(' Ana ');
+    await controller.setSaleSort(CashbackSaleSort.amount);
+    expect(controller.purchasesSummary, same(data));
+    expect(controller.displayedPage, 1);
+    verify(
+      () => purchases.loadSummary(
+        execution: any(named: 'execution'),
+        filter: any(named: 'filter'),
+      ),
+    ).called(1);
+    final filters = verify(
+      () => purchases.loadSales(
+        execution: any(named: 'execution'),
+        filter: captureAny(named: 'filter'),
+      ),
+    ).captured.cast<CashbackSalesFilter>();
+    expect(filters.map((f) => f.page.number), [1, 2, 1, 1]);
+    expect(filters.last.search, 'Ana');
+    expect(filters.last.sort, CashbackSaleSort.amount);
+    await controller.bindUser(null);
+    expect(controller.purchasesSummary, isNull);
+    expect(controller.sales, isNull);
+  });
+
   test('unvalidated estimate cannot be selected', () async {
     await select();
     clearInteractions(summaries);

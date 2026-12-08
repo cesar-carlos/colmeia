@@ -285,8 +285,11 @@ void main() {
       rowCount: 0,
       errorPayload: {
         'code': -32102,
-        'message': "Table 'CashbackValeSaldo' not found",
-        'data': {'reason': 'sql_execution_failed'},
+        'message': 'SQL execution failed',
+        'data': {
+          'reason': 'sql_execution_failed',
+          'odbc_sql_state': '42S02',
+        },
       },
     );
     final failure = AgentSqlBatchItemRpcFailureMapper.fromFailedItem(
@@ -429,6 +432,16 @@ void main() {
       expect(page.totalCount, 1);
       expect(page.items.single.nextExpiryAmount, 12.5);
       expect(page.items.single.hasMobile, isTrue);
+      final request =
+          verify(
+                () => transport.executeSql(
+                  captureAny(),
+                  cancelScope: any(named: 'cancelScope'),
+                ),
+              ).captured.single
+              as AgentSqlExecuteRequest;
+      expect(request.sql, contains("COALESCE(c.Telefone,'')"));
+      expect(request.sql, isNot(contains('c.Celular')));
     },
   );
 

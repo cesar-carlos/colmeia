@@ -318,7 +318,7 @@ $_vigente,
         (SELECT SUM(v.SaldoConciliado) FROM Vigente v WHERE v.CodEmpresa=f.CodEmpresa AND v.CodFilial=f.CodFilial
           AND (v.CodCliente=f.CodCliente OR (v.CodCliente IS NULL AND f.CodCliente IS NULL))
           AND v.DataValidade>=f.ProximoVencimento AND v.DataValidade<DATEADD(day,1,f.ProximoVencimento)) AS ValorNoProximoVencimento,
-        CASE WHEN LTRIM(RTRIM(COALESCE(c.Celular,'')))<>'' THEN 1 ELSE 0 END AS TemCelular
+        CASE WHEN LTRIM(RTRIM(COALESCE(c.Telefone,'')))<>'' THEN 1 ELSE 0 END AS TemCelular
         FROM Fila f LEFT JOIN Cliente c ON c.CodCliente=f.CodCliente),
       ${filter.normalizedSearch == null ? '' : 'SearchParams AS (SELECT CAST(:search AS VARCHAR(1000)) AS Pattern),'}
       Base AS (SELECT Clientes.* FROM Clientes ${filter.normalizedSearch == null ? '' : 'CROSS JOIN SearchParams'}
