@@ -45,4 +45,8 @@ const List<SalesCardDescriptor> allSalesCards = <SalesCardDescriptor>[
     id: 'notas_entrada',
     icon: Icons.receipt_long_outlined,
   ),
+  SalesCardDescriptor(
+    id: 'cashback',
+    icon: Icons.card_giftcard_outlined,
+  ),
 ];

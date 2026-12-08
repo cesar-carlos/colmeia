@@ -8768,6 +8768,576 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Client token unavailable for this branch.'**
   String get salesAsyncSearchClientTokenUnavailable;
+
+  /// No description provided for @cashbackResourceUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Cashback is not available in this database.'**
+  String get cashbackResourceUnavailable;
+
+  /// No description provided for @cashbackIncompatibleSchema.
+  ///
+  /// In en, this message translates to:
+  /// **'The database structure is incompatible with this cashback indicator.'**
+  String get cashbackIncompatibleSchema;
+
+  /// No description provided for @cashbackUnavailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cashback unavailable'**
+  String get cashbackUnavailableTitle;
+
+  /// No description provided for @cashbackHubTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cashback'**
+  String get cashbackHubTitle;
+
+  /// No description provided for @cashbackHubSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Credits, usage and expiry in one place.'**
+  String get cashbackHubSubtitle;
+
+  /// No description provided for @cashbackFlowSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Flow and usage'**
+  String get cashbackFlowSectionTitle;
+
+  /// No description provided for @cashbackFlowSectionDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Cashback generated, redeemed and reversed, monthly trends, cohort adoption and time to first use.'**
+  String get cashbackFlowSectionDescription;
+
+  /// No description provided for @cashbackBalanceSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Balances and expiry'**
+  String get cashbackBalanceSectionTitle;
+
+  /// No description provided for @cashbackBalanceSectionDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Current balance, expiry bands and a searchable, paginated list of customers with credits nearing expiry.'**
+  String get cashbackBalanceSectionDescription;
+
+  /// No description provided for @cashbackReviewSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconciliation and statuses'**
+  String get cashbackReviewSectionTitle;
+
+  /// No description provided for @cashbackReviewSectionDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Summary and list of items requiring review, plus counts and nominal values by ERP status.'**
+  String get cashbackReviewSectionDescription;
+
+  /// No description provided for @cashbackEstimateSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Balance at expiry · Estimate'**
+  String get cashbackEstimateSectionTitle;
+
+  /// No description provided for @cashbackEstimateSectionDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Estimate from movements through expiry. ERP expiry write-offs still require validation; not yet available as a definitive indicator.'**
+  String get cashbackEstimateSectionDescription;
+
+  /// No description provided for @cashbackUiAgent.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent'**
+  String get cashbackUiAgent;
+
+  /// No description provided for @cashbackUiBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'Branch'**
+  String get cashbackUiBranch;
+
+  /// No description provided for @cashbackUiReport.
+  ///
+  /// In en, this message translates to:
+  /// **'Indicator'**
+  String get cashbackUiReport;
+
+  /// No description provided for @cashbackUiPeriod.
+  ///
+  /// In en, this message translates to:
+  /// **'Inclusive period'**
+  String get cashbackUiPeriod;
+
+  /// No description provided for @cashbackUiDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Expiry window (days)'**
+  String get cashbackUiDays;
+
+  /// No description provided for @cashbackUiObservation.
+  ///
+  /// In en, this message translates to:
+  /// **'Cohort observation (days)'**
+  String get cashbackUiObservation;
+
+  /// No description provided for @cashbackUiSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Find customer'**
+  String get cashbackUiSearch;
+
+  /// No description provided for @cashbackUiMobile.
+  ///
+  /// In en, this message translates to:
+  /// **'Mobile filled in'**
+  String get cashbackUiMobile;
+
+  /// No description provided for @cashbackUiAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get cashbackUiAll;
+
+  /// No description provided for @cashbackUiYes.
+  ///
+  /// In en, this message translates to:
+  /// **'Yes'**
+  String get cashbackUiYes;
+
+  /// No description provided for @cashbackUiNo.
+  ///
+  /// In en, this message translates to:
+  /// **'No'**
+  String get cashbackUiNo;
+
+  /// No description provided for @cashbackUiApply.
+  ///
+  /// In en, this message translates to:
+  /// **'Load data'**
+  String get cashbackUiApply;
+
+  /// No description provided for @cashbackUiInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the entered value.'**
+  String get cashbackUiInvalid;
+
+  /// No description provided for @cashbackUiChoose.
+  ///
+  /// In en, this message translates to:
+  /// **'Select a branch and an indicator to query.'**
+  String get cashbackUiChoose;
+
+  /// No description provided for @cashbackUiEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No results for the selected filters.'**
+  String get cashbackUiEmpty;
+
+  /// No description provided for @cashbackUiMonthly.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly trend'**
+  String get cashbackUiMonthly;
+
+  /// No description provided for @cashbackUiReference.
+  ///
+  /// In en, this message translates to:
+  /// **'Reference date'**
+  String get cashbackUiReference;
+
+  /// No description provided for @cashbackUiCollected.
+  ///
+  /// In en, this message translates to:
+  /// **'Collected'**
+  String get cashbackUiCollected;
+
+  /// No description provided for @cashbackUiPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Page'**
+  String get cashbackUiPage;
+
+  /// No description provided for @cashbackUiRecords.
+  ///
+  /// In en, this message translates to:
+  /// **'records'**
+  String get cashbackUiRecords;
+
+  /// No description provided for @cashbackUiNextExpiry.
+  ///
+  /// In en, this message translates to:
+  /// **'Next expiry'**
+  String get cashbackUiNextExpiry;
+
+  /// No description provided for @cashbackUiWindowAmount.
+  ///
+  /// In en, this message translates to:
+  /// **'Window amount'**
+  String get cashbackUiWindowAmount;
+
+  /// No description provided for @cashbackUiNextAmount.
+  ///
+  /// In en, this message translates to:
+  /// **'Amount at next expiry'**
+  String get cashbackUiNextAmount;
+
+  /// No description provided for @cashbackUiRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'Release'**
+  String get cashbackUiRelease;
+
+  /// No description provided for @cashbackUiItem.
+  ///
+  /// In en, this message translates to:
+  /// **'Item'**
+  String get cashbackUiItem;
+
+  /// No description provided for @cashbackUiRate.
+  ///
+  /// In en, this message translates to:
+  /// **'Customers who used cashback'**
+  String get cashbackUiRate;
+
+  /// No description provided for @cashbackUiAverage.
+  ///
+  /// In en, this message translates to:
+  /// **'Average time (days)'**
+  String get cashbackUiAverage;
+
+  /// No description provided for @cashbackUiLimits.
+  ///
+  /// In en, this message translates to:
+  /// **'Counts per database/branch. Cohort and first use include gross redemptions, even if later reversed. Status values are nominal, not balances. A filled mobile field does not guarantee a valid contact.'**
+  String get cashbackUiLimits;
+
+  /// No description provided for @cashbackUiIndicatorFlow.
+  ///
+  /// In en, this message translates to:
+  /// **'Cashback flow'**
+  String get cashbackUiIndicatorFlow;
+
+  /// No description provided for @cashbackUiIndicatorBalance.
+  ///
+  /// In en, this message translates to:
+  /// **'Balance and expiry'**
+  String get cashbackUiIndicatorBalance;
+
+  /// No description provided for @cashbackUiIndicatorCustomers.
+  ///
+  /// In en, this message translates to:
+  /// **'Customers with expiring credits'**
+  String get cashbackUiIndicatorCustomers;
+
+  /// No description provided for @cashbackUiIndicatorCohort.
+  ///
+  /// In en, this message translates to:
+  /// **'Cashback usage (cohort)'**
+  String get cashbackUiIndicatorCohort;
+
+  /// No description provided for @cashbackUiIndicatorRedemptionTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Time to first use'**
+  String get cashbackUiIndicatorRedemptionTime;
+
+  /// No description provided for @cashbackUiIndicatorExpiryEstimate.
+  ///
+  /// In en, this message translates to:
+  /// **'Balance at expiry (estimate)'**
+  String get cashbackUiIndicatorExpiryEstimate;
+
+  /// No description provided for @cashbackUiIndicatorReviewSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Review by reason'**
+  String get cashbackUiIndicatorReviewSummary;
+
+  /// No description provided for @cashbackUiIndicatorReviewItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Items for review'**
+  String get cashbackUiIndicatorReviewItems;
+
+  /// No description provided for @cashbackUiIndicatorSituations.
+  ///
+  /// In en, this message translates to:
+  /// **'ERP statuses'**
+  String get cashbackUiIndicatorSituations;
+
+  /// No description provided for @cashbackUiMetricGenerated.
+  ///
+  /// In en, this message translates to:
+  /// **'Generated'**
+  String get cashbackUiMetricGenerated;
+
+  /// No description provided for @cashbackUiMetricRedeemedGross.
+  ///
+  /// In en, this message translates to:
+  /// **'Gross redeemed'**
+  String get cashbackUiMetricRedeemedGross;
+
+  /// No description provided for @cashbackUiMetricReversed.
+  ///
+  /// In en, this message translates to:
+  /// **'Reversed'**
+  String get cashbackUiMetricReversed;
+
+  /// No description provided for @cashbackUiMetricRedeemedNet.
+  ///
+  /// In en, this message translates to:
+  /// **'Net redeemed'**
+  String get cashbackUiMetricRedeemedNet;
+
+  /// No description provided for @cashbackUiMetricCreditedCustomers.
+  ///
+  /// In en, this message translates to:
+  /// **'Customers credited'**
+  String get cashbackUiMetricCreditedCustomers;
+
+  /// No description provided for @cashbackUiMetricRedeemedCustomers.
+  ///
+  /// In en, this message translates to:
+  /// **'Customers redeeming'**
+  String get cashbackUiMetricRedeemedCustomers;
+
+  /// No description provided for @cashbackUiMetricBalance.
+  ///
+  /// In en, this message translates to:
+  /// **'Current balance'**
+  String get cashbackUiMetricBalance;
+
+  /// No description provided for @cashbackUiMetricExpiringBalance.
+  ///
+  /// In en, this message translates to:
+  /// **'Balance expiring in window'**
+  String get cashbackUiMetricExpiringBalance;
+
+  /// No description provided for @cashbackUiMetricExpiringCustomers.
+  ///
+  /// In en, this message translates to:
+  /// **'Customers expiring'**
+  String get cashbackUiMetricExpiringCustomers;
+
+  /// No description provided for @cashbackUiMetricToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Expires today'**
+  String get cashbackUiMetricToday;
+
+  /// No description provided for @cashbackUiMetricNextSevenDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Expires within 7 days (except today)'**
+  String get cashbackUiMetricNextSevenDays;
+
+  /// No description provided for @cashbackUiMetricEightToThirtyDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Expires in 8–30 days'**
+  String get cashbackUiMetricEightToThirtyDays;
+
+  /// No description provided for @cashbackUiMetricAfterThirtyDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Expires after 30 days'**
+  String get cashbackUiMetricAfterThirtyDays;
+
+  /// No description provided for @cashbackUiMetricNoExpiry.
+  ///
+  /// In en, this message translates to:
+  /// **'No expiry'**
+  String get cashbackUiMetricNoExpiry;
+
+  /// No description provided for @cashbackUiMetricObservedCustomers.
+  ///
+  /// In en, this message translates to:
+  /// **'Observed customers'**
+  String get cashbackUiMetricObservedCustomers;
+
+  /// No description provided for @cashbackUiMetricParticipatingCustomers.
+  ///
+  /// In en, this message translates to:
+  /// **'Customers redeeming'**
+  String get cashbackUiMetricParticipatingCustomers;
+
+  /// No description provided for @cashbackUiMetricSampleItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Sample items'**
+  String get cashbackUiMetricSampleItems;
+
+  /// No description provided for @cashbackUiMetricTotalDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Sum of days'**
+  String get cashbackUiMetricTotalDays;
+
+  /// No description provided for @cashbackUiMetricMinDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Minimum days'**
+  String get cashbackUiMetricMinDays;
+
+  /// No description provided for @cashbackUiMetricMaxDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Maximum days'**
+  String get cashbackUiMetricMaxDays;
+
+  /// No description provided for @cashbackUiMetricLeftoverItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Items with balance'**
+  String get cashbackUiMetricLeftoverItems;
+
+  /// No description provided for @cashbackUiMetricLeftoverBalance.
+  ///
+  /// In en, this message translates to:
+  /// **'Estimated balance'**
+  String get cashbackUiMetricLeftoverBalance;
+
+  /// No description provided for @cashbackUiMetricItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Items'**
+  String get cashbackUiMetricItems;
+
+  /// No description provided for @cashbackUiMetricNominalValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Nominal value'**
+  String get cashbackUiMetricNominalValue;
+
+  /// No description provided for @cashbackUiMetricExpiredItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Expired items'**
+  String get cashbackUiMetricExpiredItems;
+
+  /// No description provided for @cashbackUiReasonExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Expired'**
+  String get cashbackUiReasonExpired;
+
+  /// No description provided for @cashbackUiReasonMissingRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing release'**
+  String get cashbackUiReasonMissingRelease;
+
+  /// No description provided for @cashbackUiReasonFutureRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'Future release'**
+  String get cashbackUiReasonFutureRelease;
+
+  /// No description provided for @cashbackUiReasonMissingBalance.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing balance'**
+  String get cashbackUiReasonMissingBalance;
+
+  /// No description provided for @cashbackUiReasonNullBalance.
+  ///
+  /// In en, this message translates to:
+  /// **'Null balance'**
+  String get cashbackUiReasonNullBalance;
+
+  /// No description provided for @cashbackUiReasonNonPositiveBalance.
+  ///
+  /// In en, this message translates to:
+  /// **'Zero or negative balance'**
+  String get cashbackUiReasonNonPositiveBalance;
+
+  /// No description provided for @cashbackUiPagination.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page} · {count, plural, =1{1 record} other{{count} records}}'**
+  String cashbackUiPagination(int page, int count);
+
+  /// No description provided for @cashbackUiCohortWindow.
+  ///
+  /// In en, this message translates to:
+  /// **'Observation window: {days, plural, one{1 calendar day} other{{days} calendar days}}'**
+  String cashbackUiCohortWindow(int days);
+
+  /// No description provided for @cashbackUiCohortCalculationTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'How this percentage is calculated'**
+  String get cashbackUiCohortCalculationTitle;
+
+  /// No description provided for @cashbackUiCohortCalculation.
+  ///
+  /// In en, this message translates to:
+  /// **'Eligible customers who redeemed within the window ÷ eligible observed customers × 100. Counts are distinct within the selected period and branch; monthly percentages are not added together.'**
+  String get cashbackUiCohortCalculation;
+
+  /// No description provided for @cashbackUiCohortEligibility.
+  ///
+  /// In en, this message translates to:
+  /// **'The window starts when credit becomes available for use (the later of generation and release). Only credits with a completed window and sufficient validity are included. Redemptions count even if subsequently reversed.'**
+  String get cashbackUiCohortEligibility;
+
+  /// No description provided for @cashbackUiCohortMeaning.
+  ///
+  /// In en, this message translates to:
+  /// **'This indicator measures cashback usage. It does not prove a new purchase or that the campaign caused the customer to return.'**
+  String get cashbackUiCohortMeaning;
+
+  /// No description provided for @cashbackUiCohortNoSample.
+  ///
+  /// In en, this message translates to:
+  /// **'Without eligible customers with a completed observation window, the percentage cannot be calculated.'**
+  String get cashbackUiCohortNoSample;
+
+  /// No description provided for @cashbackBranchScopeUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The internal branch scope for Cashback could not be resolved. Company 1 / branch 1, used as the report default, is missing from the selected database. Ask the database administrator to check its configuration.'**
+  String get cashbackBranchScopeUnavailable;
+
+  /// No description provided for @cashbackGridCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Code'**
+  String get cashbackGridCode;
+
+  /// No description provided for @cashbackGridCustomer.
+  ///
+  /// In en, this message translates to:
+  /// **'Customer'**
+  String get cashbackGridCustomer;
+
+  /// No description provided for @cashbackGridReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Reason'**
+  String get cashbackGridReason;
+
+  /// No description provided for @cashbackGridRecords.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{record} other{records}}'**
+  String cashbackGridRecords(int count);
+
+  /// No description provided for @cashbackGridShowing.
+  ///
+  /// In en, this message translates to:
+  /// **'Showing '**
+  String get cashbackGridShowing;
+
+  /// No description provided for @cashbackGridOf.
+  ///
+  /// In en, this message translates to:
+  /// **' of '**
+  String get cashbackGridOf;
 }
 
 class _AppLocalizationsDelegate

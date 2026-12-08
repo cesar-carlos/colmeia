@@ -138,6 +138,12 @@ Future<void> _e2eSetupDependenciesBody() async {
   if (AppEnvironment.agentBridgeTransport == AgentBridgeTransport.socket) {
     _registerE2eSocketStack(sessionHolder);
   }
+  if (!getIt.isRegistered<AuthSessionEvents>()) {
+    getIt.registerSingleton<AuthSessionEvents>(
+      AuthSessionEvents(),
+      dispose: (events) => events.dispose(),
+    );
+  }
   registerInjectorAgentQueries(getIt);
   await installE2eOmitSalesOrigemRepository();
   if (!const bool.fromEnvironment('E2E_REQUEST_BENCHMARK')) {

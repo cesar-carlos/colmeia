@@ -1,4 +1,5 @@
 enum AgentQueryKey {
+  cashback,
   cadastroFilial,
   resumoParcelaFormaPagamento,
   resumoParcelaFormaPagamentoV2,

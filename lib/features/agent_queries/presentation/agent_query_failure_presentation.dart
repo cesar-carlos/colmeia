@@ -5,6 +5,7 @@ import 'package:colmeia/l10n/app_localizations.dart';
 import 'package:colmeia/shared/widgets/app_inline_error_panel.dart';
 
 enum AgentQueryFailureCategory {
+  unavailable,
   rateLimit,
   session,
   permission,
@@ -75,12 +76,18 @@ class AgentQueryFailurePresentation {
   final bool suppressPanel;
 
   AppInlinePanelTone get panelTone => switch (category) {
+    AgentQueryFailureCategory.unavailable => AppInlinePanelTone.informational,
     AgentQueryFailureCategory.rateLimit ||
     AgentQueryFailureCategory.validation => AppInlinePanelTone.informational,
     _ => AppInlinePanelTone.error,
   };
 
   static AgentQueryFailureCategory _categoryFor(AppFailure failure) {
+    if (failure is RpcFailure &&
+        (failure.reason == 'cashbackResourceUnavailable' ||
+            failure.reason == 'cashbackIncompatibleSchema')) {
+      return AgentQueryFailureCategory.unavailable;
+    }
     if (isAgentQueryRateLimitedFailure(failure)) {
       return AgentQueryFailureCategory.rateLimit;
     }

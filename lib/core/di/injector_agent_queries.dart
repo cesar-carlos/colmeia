@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/config/agent_bridge_transport.dart';
 import 'package:colmeia/core/config/app_environment.dart';
+import 'package:colmeia/core/di/injector_cashback.dart';
 import 'package:colmeia/core/errors/retry_after_gate.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/core/network/auth_session_events.dart';
@@ -245,6 +246,7 @@ void registerInjectorAgentQueries(GetIt getIt) {
   _registerAgentQueriesRepositoryChain(getIt);
   _registerSingleAgentQueryRepositories(getIt);
   _registerAcrossAgentQueryRepositories(getIt);
+  registerInjectorCashback(getIt);
   // Same singleton as overview — do not dispose from route-scoped controllers.
   if (!getIt.isRegistered<RetryAfterGate>()) {
     getIt.registerLazySingleton<RetryAfterGate>(RetryAfterGate.new);

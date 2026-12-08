@@ -395,3 +395,303 @@ não é suprimida pelo teste. Portanto, permanece uma falha E2E externa e a
 validação dos valores no banco real está pendente de autorização/resposta do
 agente. Não foram alteradas credenciais, políticas ou permissões para contornar
 a rejeição. Nenhum app debug estava disponível no DTD para hot reload.
+
+## Cashback: contratos de consulta para a futura UI
+
+Implementação em `agent_queries/{domain,data,application}/cashback`, baseada nas
+oito consultas de `cashback_indicadores_sql_anywhere16_v2.sql`. Não cria tabelas,
+índices ou operações de negócio e não altera o Plug Server. Não inclui telas.
+
+O catálogo `CashbackCatalog` publica nove operações: fluxo, saldo, clientes a
+vencer, coorte, prazo de resgate, estimativa no vencimento, resumo de conferência,
+itens de conferência e situações. A consulta de conferência tem dois contratos.
+
+| Contrato | Entrada | Saída |
+| --- | --- | --- |
+| `CashbackSummaryRepository.load` | `CashbackExecution` e `CashbackSummaryQuery` selada | `CashbackSummary` |
+| `CashbackDetailsRepository.loadCustomers` | execução e `CashbackCustomersFilter` | página de `CashbackCustomer` |
+| `CashbackDetailsRepository.loadReviewItems` | execução e `CashbackReviewPageFilter` | página de `CashbackReviewItem` |
+| `LoadCashbackAcrossAgents.call` | usuário e consultas por agentId | `CashbackConsolidated`, com estado por agente |
+
+`CashbackExecution` exige usuário e agente. `agentId` é o destino do RPC, não um
+parâmetro SQL. O token é resolvido pela infraestrutura; a opção explícita serve
+à orquestração e aos testes, não a componentes visuais. A execução usa a cadeia
+existente de autorização, presença, limites, REST/relay e cancelamento. Logout
+cancela trabalhos e impede publicação tardia, inclusive da consolidação.
+
+### Escopo e parâmetros
+
+- `CashbackScope` contém pares de empresa/filial por agente. Escopo vazio é
+  rejeitado: a aplicação deve resolver a seleção autorizada antes de consultar.
+- Histórico usa datas de calendário inclusivas, sem horário; o fim é vinculado
+  como o início do dia seguinte. Datas com horário não são arredondadas.
+- Saldo e clientes recebem `expiryDays` (1–365; padrão 7). Coorte recebe
+  `observationDays` (1–365; padrão 7). Posição atual não aceita período histórico.
+- Clientes aceitam busca literal por nome/código, presença de celular e
+  ordenação tipada. Conferência aceita conjunto de motivos e ordenação tipada.
+- Página começa em 1, padrão 20 linhas, máximo 500. Filtros precedem `COUNT` e
+  `ROW_NUMBER`; uma página vazia ainda retorna o total. Não há paginação global
+  entre agentes nem garantia de snapshot entre páginas sucessivas.
+- Valores são vinculados; nomes de colunas de ordenação vêm de enumerações.
+  Restrições de tamanho dos parâmetros do bridge continuam sendo validadas.
+
+### Semântica e consumo
+
+Resumos não são paginados. Retornam grupos `total` e `branch`; fluxo, coorte e
+estimativa também retornam `month` e `branchMonth`. Os totais distintos são
+calculados diretamente na base, não pela soma de meses ou filiais. A coorte
+preserva uso bruto e janela completa; estorno posterior não apaga o primeiro uso.
+
+Saldo vigente vem de `CashbackValeSaldo.Disponivel`. Faixas são não sobrepostas:
+hoje, dias 1–7, 8–30, acima de 30 e sem validade. O valor na janela configurada é
+separado. Situações retornam as seis conhecidas e `UNKNOWN`, inclusive zeros;
+valor nominal não representa saldo. Conferência inclui saldo conciliado nulo.
+
+Metadados incluem usuário, agente, indicador/versão, parâmetros efetivos, data
+local do banco e horário de coleta do banco (sem inferir fuso UTC). Dados
+financeiros não são strings formatadas. `redemptionPercent` e `averageDays`
+retornam null sem denominador/amostra. A UI não deve convertê-los para zero.
+
+A consolidação aceita somente filtros analíticos equivalentes, preserva os
+resultados e horários de cada agente e expõe completude. Médias são ponderadas;
+percentuais são recalculados pelos componentes. Contagens de clientes entre
+bases são por base, sem deduplicação global. Bases espelhadas não devem ser
+selecionadas como fontes independentes. Datas de referência diferentes ficam
+acessíveis em `referenceDates`/`hasMixedReferenceDates`.
+
+A estimativa de vencimento permanece com `requiresBusinessValidation=true`:
+sucesso técnico da SQL não comprova o tratamento de baixas de expiração pelo ERP.
+Não habilitar esse KPI como valor definitivo. Nenhuma consulta comprova recompra,
+ROI ou receita incremental.
+
+### Indisponibilidade e cache
+
+Objeto opcional ausente é classificado por diagnóstico explícito e dependências
+do indicador: `cashbackResourceUnavailable`; coluna conhecida ausente:
+`cashbackIncompatibleSchema`. O erro técnico e a correlação são preservados.
+Permissão, política, sintaxe, timeout e conexão permanecem estados diferentes.
+Classificação de um item de batch usa o mesmo mapper, sem invalidar outros itens.
+As mensagens estão nos locales en/pt/pt_BR e no presenter compartilhado.
+
+Ausência do recurso não altera presença do agente nem retorna lista vazia.
+É uma falha não transitória, com verificação manual disponível. Não há cache
+negativo permanente. Posição atual/coorte ignora cache de transporte; históricos
+reutilizam a cadeia existente e aceitam `forceRefresh`. O limite de segurança
+dos resumos é calculado pelos grupos possíveis: filiais e total, meses e total
+do período, ou categorias de conferência/situação. Há uma linha extra para
+detectar truncamento, com teto de 400 linhas. Atingir o limite ou receber
+resultado truncado gera falha de completude e exige restringir período/filiais;
+não publica totais parciais. Não houve inclusão automática em agendamentos ou pacotes
+offline e não há persistência de fatos novos de cashback.
+
+### Evidências de validação
+
+- Testes unitários cobrem filtros, parâmetros, contagens, paginação, isolamento,
+  localização, indisponibilidade, resposta incompleta e cancelamento/logout.
+- E2E: `cashback_summary_repository_e2e_test.dart` e
+  `cashback_details_repository_e2e_test.dart`, usando o bootstrap existente.
+- A primeira base real configurada é SQL Server e não possui cashback. As nove
+  operações reconheceram `cashbackResourceUnavailable`; os cenários de dados
+  foram marcados como skipped, não como comprovação dos indicadores financeiros.
+- Essa execução revelou a incompatibilidade de `CURRENT DATE`; a implementação
+  usa `CAST(CURRENT_TIMESTAMP AS DATE)` e teste de celular sem `LENGTH`.
+- Em 08/12/2026, após trocar a base do agente E2E, o catálogo autorizado
+  confirmou `isHubConnected=true` e `status=active`. A leitura limitada de
+  `Customizado.Cashback` confirmou acesso real à tabela.
+- O limite fixo de 10.000 linhas dos resumos reproduziu HTTP 503 por espera
+  de resposta e abertura do circuito. A mesma consulta de situações retornou
+  10 linhas em menos de um segundo com orçamento de 100. O agente pode ativar
+  streaming automaticamente pelo `max_rows`, mesmo com poucos grupos e
+  `prefer_db_streaming=false` no REST. O orçamento agora acompanha a
+  cardinalidade, sem alterar os cálculos nem o `plug_server`.
+- Após a correção, os nove E2E estritos passaram sem skips: sete resumos e
+  duas listas. Escopo empresa/filial `(1,1)`, histórico de 01/11/2026 a
+  08/12/2026 inclusivos e referência atual retornada pelo banco em 08/12/2026.
+  Todos os resumos tiveram grupos com métricas não nulas e diferentes de zero.
+  Foram conferidos resgate líquido, composição das faixas de saldo, coorte,
+  média dentro de mínimo/máximo e reconciliação dos totais monetários de fluxo
+  e estimativa com os agrupamentos mensais e por filial.
+- Clientes a vencer: 37 registros, com 20 na primeira página; conferência:
+  um item. Os E2E também verificam a segunda página, ausência de sobreposição
+  e preservação da contagem em página vazia, exigindo dados estáveis no ERP.
+- A consulta 06 passou na execução real e na reconciliação de seus grupos,
+  mas permanece explicitamente uma estimativa. A validação funcional das
+  baixas de expiração do ERP continua pendente; sucesso técnico não libera
+  automaticamente essa estimativa para apresentação como saldo definitivo.
+- A investigação adicional em 08/12/2026, na empresa/filial `(1,1)`, encontrou
+  215 movimentos `GERACAO/CREDITO` e quatro `RESGATE/DEBITO`; nenhum movimento
+  ocorreu no dia da validade ou depois. Há um item vencido ainda `DISPONIVEL`
+  e nenhum item `EXPIRADO` nesse escopo. Não há amostra de baixa de expiração
+  para determinar seu motivo, horário ou eventual estorno.
+- O E2E `cashback_expiry_estimate_repository_e2e_test.dart` lê uma amostra
+  limitada dos movimentos dos itens vencidos no mesmo período/escopo e
+  reconstrói em Dart o saldo até o fim do dia da validade, comparando-o com
+  o resumo SQL. A execução real conciliou um item com um movimento de geração.
+  O teste rejeita amostra truncada e não registra identidades ou valores.
+- Nenhum motivo de débito foi excluído por suposição. A consulta 06 continua
+  somando créditos e subtraindo débitos até o dia da validade inclusive,
+  usando a validade atualmente cadastrada, sem exigir situação `EXPIRADO`.
+  Uma baixa no próprio dia, se existir, pode diminuir/zerar a estimativa sem
+  representar consumo. Essas limitações estão explícitas no catálogo:
+  `usesCurrentlyRegisteredExpiryDate`, `sameDayWriteOffCanReduceEstimate` e
+  `expiredStatusIsNotRequired`. `requiresBusinessValidation` permanece ativo.
+  Para homologar uma regra específica de baixa, falta um item real com esse
+  movimento ou a definição da rotina do ERP; não é necessário gerar uma
+  baixa artificial na base de produção.
+- Após essa investigação, passaram dez E2E estritos e 37 testes locais de
+  cashback (47 no total), incluindo a nova reconciliação independente.
+- Revalidação desta correção: 37 testes locais e nove E2E (46 no total).
+  Os E2E usam timeout de bridge de 30 segundos, cancelamento por teste e
+  diagnóstico técnico nas falhas; nenhum dado financeiro ou identidade de
+  cliente é impresso pelas evidências de sucesso.
+- Verificação local em 08/12/2026: 35 testes de cashback e 61 testes de regressão
+  de DI, apresentação de falhas e transporte passaram. Análise estática do
+  cashback sem avisos. Builds Web release, Windows debug e Android debug
+  concluídos; empacotamento PWA com 52 arquivos. Não houve publicação.
+- O build Android emitiu avisos de migração futura do Kotlin Gradle Plugin e
+  compatibilidade Java 8; não impediram a compilação e não foram alterados nesta
+  feature. Hot reload indisponível: DTD conectado, sem aplicativo em execução.
+
+Para exigir a execução real de todos os indicadores na base preparada, executar
+os dois E2E com `--dart-define=E2E_CASHBACK_REQUIRE_SUCCESS=true`. Nesse modo,
+credenciais ausentes, recurso indisponível e falhas externas falham no teste,
+em vez de serem tratados como cenários não executados. A aprovação técnica não
+remove a qualificação de estimativa da consulta de saldo no vencimento.
+
+### Interface Cashback — Relatórios (08/12/2026)
+
+- O card **Cashback** abre `/sales/cashback`, usando o shell, autenticação e
+  componentes compartilhados. O seletor único de Filial resolve o agente
+  autorizado, usando `SalesBranchPickerControl`, como os demais relatórios.
+  O escopo interno é empresa 1 / filial 1, confirmado no catálogo da base;
+  não há consolidação entre agentes.
+- O seletor oferece fluxo, saldo/vencimentos, clientes a vencer, coorte, prazo
+  até primeiro uso, conferência resumida, itens de conferência e situações ERP.
+  Resumos usam agregações próprias do banco; gráficos mensais de fluxo e coorte
+  usam as séries retornadas, sem somar clientes distintos de meses diferentes.
+- Históricos recebem período inclusivo. Posição atual usa a referência do banco.
+  Janela de vencimento e observação aceitam 1–365 dias (padrão sete). Clientes
+  aceitam busca e filtro de celular; as duas listas paginam no banco (20 itens).
+- Cards exibem valores nulos como indisponíveis, sem convertê-los em zero.
+  Data de referência, coleta e limitações dos indicadores aparecem na página.
+  Ausência das tabelas, schema incompatível e falhas de conexão reutilizam a
+  apresentação localizada de falhas, sem interpretar indisponibilidade como
+  lista vazia. A consulta 06 permanece fora do seletor, com aviso de homologação.
+- `SalesCashbackController` é criado no roteamento via Provider e recebe portas
+  injetadas. Revalida autorização antes das consultas, cancela ao trocar escopo
+  ou invalidar sessão e descarta respostas tardias por geração. Tokens não fazem
+  parte dos filtros nem são exibidos. O catálogo interno confirma o par 1/1;
+  se ele estiver ausente, a consulta é bloqueada com uma mensagem localizada.
+  Outros cadastros não são escolhidos automaticamente.
+- Layout usa o seletor compartilhado de Filial, cards de métricas, gráfico e paginação
+  compartilhados; mantém as cores dos temas. A página tem rolagem única externa.
+- Validação desta interface: 54 testes locais passaram (controller, catálogo,
+  localização e repositórios). Não foram adicionados widget tests. Os E2E de
+  banco documentados acima validam os repositórios; não comprovam interação
+  visual desta nova página. Nenhuma publicação foi executada nesta etapa.
+- Análise estática da feature, traduções e novo teste: sem problemas. Build Web
+  release concluído. Hot reload foi tentado via MCP, mas não havia aplicativo
+  conectado ao DTD. A validação visual posterior está registrada abaixo.
+
+#### Revisão visual da interface Cashback (08/12/2026)
+
+- Inspeção no navegador integrado com os widgets reais e dados fictícios de uma
+  prévia local: desktop 1440×900, celular 390×844 e largura 320×844 com texto a
+  130%. Temas claro/escuro, campos selecionados, nomes longos, métricas, gráfico
+  mensal, listas, paginação e skeleton foram inspecionados. A prévia não acessa
+  produção e não substitui os E2E dos repositórios nem valida autenticação.
+- Corrigido overflow horizontal confirmado pelo Flutter no botão de próxima
+  página. `AppPrimaryButton` limita o texto ao espaço restante com `Flexible`,
+  inclusive durante carregamento com rótulo; preserva a API e semântica.
+  A paginação do Cashback opta por botões empilhados no mobile por meio de
+  `AppInlinePaginationBarStyle.stackMobileButtons`; o padrão das outras telas
+  permanece horizontal. Rótulos completos conferidos em 320 px com fonte 130%.
+- As séries do Cashback agora usam `surfaceAccent` e `onTertiaryContainer` do
+  tema. Substituem amarelo de baixo contraste sobre branco e marrom pouco
+  visível no tema escuro, preservando a paleta central do Colmeia.
+- Contagens e totais de dias aparecem sem casas decimais artificiais; médias e
+  percentuais mantêm precisão. Rodapé usa plural localizado (`1 registro`).
+  A ação principal foi simplificada para `Consultar` para caber em telas estreitas.
+- Carregamento usa `SalesCashbackLoading` com `AppSkeleton` compartilhado,
+  sem exibir resultados anteriores ou dados privados de outra sessão.
+- Verificação final: sem erros de renderização no console dos cenários
+  revalidados; análise estática sem problemas; 16 testes existentes passaram
+  (botões, paginação, controller e localização). Prévia Web debug recompilada.
+  Nenhum widget test novo, commit, publicação ou alteração de produção.
+
+#### Revisão de filtros, gráficos e listas (08/12/2026)
+
+- Janela de vencimento e observação de coorte mantêm valores independentes:
+  ajustar vencimentos para 30 dias não altera silenciosamente a coorte de sete
+  dias. Saldo e clientes compartilham apenas a janela de vencimento.
+- Reselecionar o indicador atual preserva os filtros e não dispara outra consulta.
+  Logout/troca de usuário limpa busca de clientes, filtro de celular, janelas e
+  página. Dados continuam protegidos pelo cancelamento e controle de geração.
+- Quando uma alteração no ERP reduz o total e elimina a página solicitada,
+  clientes e conferência voltam à última página válida (primeira quando total
+  zero), com no máximo uma consulta adicional e revalidação de autorização.
+  A UI usa o limite calculado pelo controller, sem outro tamanho fixo de página.
+- Gráficos mensais exibem marcadores para tornar séries de um único mês visíveis.
+  Cenário conferido no navegador integrado, claro/escuro, em 390×844, com dados
+  fictícios e sem erros no console. Prévia Web debug recompilada.
+- 50 testes de controller, contratos e repositórios passaram; seis novos casos
+  cobrem isolamento das janelas, reseleção, redução de total nas duas listas e
+  limpeza da busca na sessão. Não houve mudança de SQL ou acesso à produção.
+
+O filtro de Cashback reutiliza `SalesCardFilterTrigger` e
+`SalesFiltersSheetScaffold`, como os demais relatórios: resumo no card e edição
+no painel com Aplicar/Limpar. A edição mantém um rascunho isolado; fechar
+descarta alterações e Aplicar consulta uma única vez, revalidando a autorização.
+Limpar restaura período, janela e busca, preservando a filial selecionada e o indicador.
+Testes do controller cobrem descarte, aplicação única e rejeição de rascunhos
+de uma sessão encerrada.
+Validação do ajuste visual: prévia Web com dados fictícios, celular dark
+(390 × 844) e desktop light (1280 × 900), sem erros no console.
+Análise estática sem diagnósticos; 16 testes do controller e 37 testes de
+domínio/dados passaram. Essa verificação não substitui o E2E no banco real.
+
+Na UI, selecione `Utilização do cashback (coorte)` para consultar o card
+`Clientes que utilizaram o cashback`. O percentual usa o total distinto da
+consulta, sem somar percentuais mensais, e mostra a janela de observação
+efetiva. A explicação visível registra fórmula, elegibilidade, resgates brutos
+e limites de interpretação. Sem amostra elegível, o valor é `—`, não zero.
+A apresentação reutiliza os cards compartilhados e mantém a consulta existente.
+Validação: 53 testes de Cashback aprovados, análise estática sem diagnósticos
+e hot reload aplicado.
+
+Seletor único de Filial: 55 testes do Cashback aprovados e análise estática
+sem diagnósticos. Os testes cobrem resolução do par 1/1, ausência desse cadastro,
+autorização, rascunho e aplicação única. Nenhuma consulta SQL foi alterada.
+
+Validação do seletor único (08/12/2026): prévia local com dados fictícios em
+390×844 e 1280×900, nos temas dark e light. Conferidos resumo, painel e lista
+de filiais, sem cortes ou sobreposições observados; console sem erros.
+A prévia sem sessão/token também exibiu o estado de acesso indisponível.
+Separadamente, 10 E2E passaram com `E2E_CASHBACK_REQUIRE_SUCCESS=true` no
+agente `3183a9f2-429b-46d6-a339-3580e5e5cb31`: catálogo confirmou empresa 1 /
+filial 1; sete resumos e duas listas executaram no banco real. Os resumos
+verificam parâmetros efetivos company0/branch0 e origem dos grupos; as listas
+verificam a filial dos itens. Esta evidência vale para o agente configurado,
+não para todas as bases, e não representa publicação em produção.
+
+Listas do Cashback: `SalesCashbackDetailsGrid` compõe `AppReportGrid` e
+`AppTablePaginationFooter`, substituindo os cards individuais de clientes
+a vencer e itens para conferência. Mantém 20 registros por página no banco,
+intervalo/total e navegação numerada no desktop; no celular, página atual e
+setas. Colunas permanecem acessíveis por rolagem horizontal, sem ordenação
+local da página. Grid tem cabeçalho e altura limitada; paginação fica fora
+da área rolável. Validação: 55 testes de Cashback e 10 testes existentes de
+grid/paginação passaram, analyzer sem diagnósticos. Prévia com dados fictícios
+conferida em desktop dark e celular light, incluindo rolagem horizontal,
+sem erros no console. Nenhuma mudança em SQL ou publicação em produção.
+
+Revisão do grid (08/12/2026): clientes e conferência inspecionados em desktop
+e celular, nos temas dark e light, com dados fictícios. Corrigidos espaço
+vazio excessivo em páginas curtas (altura acompanha linhas até o limite da
+tela) e singular/plural do rodapé. Em E2E real no agente configurado, clientes
+retornaram 20/17 itens nas páginas 1/2, total 37, página 3 vazia e retorno à
+página 1 com mesma ordem. Conferência retornou um item, página 2 vazia e
+retorno estável. Verificados escopo 1/1, total constante e ausência de
+sobreposição; a identidade dos itens de conferência inclui o motivo.
+Dois E2E e 28 testes locais passaram; analyzer sem diagnósticos. A navegação
+real foi validada nos repositórios, separadamente da prévia visual.

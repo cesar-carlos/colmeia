@@ -122,7 +122,9 @@ class AppPrimaryButton extends StatelessWidget {
             strokeWidth: loadingStroke,
           ),
           SizedBox(width: gapMd),
-          Text(label!),
+          Flexible(
+            child: Text(label!, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
         ],
       );
     } else if (isLoading) {
@@ -154,7 +156,12 @@ class AppPrimaryButton extends StatelessWidget {
       return child!;
     }
 
-    final text = Text(label!);
+    final text = Text(
+      label!,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+    );
     if (icon == null && trailing == null) {
       return text;
     }
@@ -167,7 +174,7 @@ class AppPrimaryButton extends StatelessWidget {
           icon!,
           SizedBox(width: iconTextGap),
         ],
-        text,
+        Flexible(child: text),
         if (trailing != null) ...<Widget>[
           SizedBox(width: iconTextGap),
           trailing!,

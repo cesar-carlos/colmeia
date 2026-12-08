@@ -52,7 +52,7 @@ void main() {
       check(descriptor.icon).equals(Icons.receipt_long_outlined);
     });
 
-    test('should expose eight unique hub card ids', () {
+    test('should expose nine unique hub card ids', () {
       final ids = allSalesCards.map((card) => card.id).toList();
 
       check(ids).deepEquals(<String>[
@@ -64,6 +64,7 @@ void main() {
         'produto_tendencia_venda',
         'produto_tendencia_venda_media_movel',
         'notas_entrada',
+        'cashback',
       ]);
     });
   });

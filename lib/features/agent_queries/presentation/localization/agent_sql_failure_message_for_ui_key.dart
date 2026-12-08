@@ -4,6 +4,9 @@ import 'package:colmeia/l10n/app_localizations.dart';
 /// Localized body copy for a stable [AgentSqlRpcFailureUiKey] value.
 String agentSqlFailureMessageForUiKey(String key, AppLocalizations l10n) {
   return switch (key) {
+    'cashbackBranchScopeUnavailable' => l10n.cashbackBranchScopeUnavailable,
+    'cashbackResourceUnavailable' => l10n.cashbackResourceUnavailable,
+    'cashbackIncompatibleSchema' => l10n.cashbackIncompatibleSchema,
     AgentSqlRpcFailureUiKey.authenticationFailed =>
       l10n.agentSqlErrorAuthenticationFailed,
     AgentSqlRpcFailureUiKey.permissionDenied =>
@@ -47,6 +50,9 @@ String agentSqlFailureMessageForUiKey(String key, AppLocalizations l10n) {
 /// Localized short title for error panels (category headline).
 String agentSqlFailureTitleForUiKey(String key, AppLocalizations l10n) {
   return switch (key) {
+    'cashbackBranchScopeUnavailable' => l10n.cashbackBranchScopeUnavailable,
+    'cashbackResourceUnavailable' ||
+    'cashbackIncompatibleSchema' => l10n.cashbackUnavailableTitle,
     AgentSqlRpcFailureUiKey.authenticationFailed =>
       l10n.agentSqlFailureTitleAuthenticationFailed,
     AgentSqlRpcFailureUiKey.permissionDenied =>

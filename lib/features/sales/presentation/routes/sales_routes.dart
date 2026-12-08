@@ -2,6 +2,7 @@ import 'package:colmeia/app/router/app_routes.dart';
 import 'package:colmeia/core/di/injector.dart';
 import 'package:colmeia/core/di/injector_agent_queries.dart';
 import 'package:colmeia/core/errors/retry_after_gate.dart';
+import 'package:colmeia/core/network/auth_session_events.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_cadastro_filial_page_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_grupo_produto_options_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_marca_produto_options_use_case.dart';
@@ -12,7 +13,9 @@ import 'package:colmeia/features/agent_queries/application/usecases/load_produto
 import 'package:colmeia/features/agent_queries/application/usecases/load_produto_vendido_tendencia_de_venda_screen_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_produto_vendido_tendencia_de_venda_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_ranking_produtos_faturamento_use_case.dart';
+import 'package:colmeia/features/agent_queries/domain/cashback/cashback_repositories.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
+import 'package:colmeia/features/agent_queries/domain/ports/agent_query_target_resolver.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/notas_entrada_itens_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/notas_entrada_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/notas_entrada_resumo_fornecedor_repository.dart';
@@ -26,9 +29,11 @@ import 'package:colmeia/features/sales/application/load_sales_monthly_pnl_screen
 import 'package:colmeia/features/sales/application/resolve_sales_agent_client_token_use_case.dart';
 import 'package:colmeia/features/sales/application/sales_session_service.dart';
 import 'package:colmeia/features/sales/domain/load_available_agents_for_sales.dart';
+import 'package:colmeia/features/sales/presentation/controllers/sales_cashback_controller.dart';
 import 'package:colmeia/features/sales/presentation/controllers/sales_live_map_controller.dart';
 import 'package:colmeia/features/sales/presentation/controllers/sales_notas_entrada_controller.dart';
 import 'package:colmeia/features/sales/presentation/controllers/sales_notas_entrada_itens_controller.dart';
+import 'package:colmeia/features/sales/presentation/pages/sales_cashback_hub_page.dart';
 import 'package:colmeia/features/sales/presentation/pages/sales_daily_totals_page.dart';
 import 'package:colmeia/features/sales/presentation/pages/sales_hub_page.dart';
 import 'package:colmeia/features/sales/presentation/pages/sales_live_map_page.dart';
@@ -109,6 +114,20 @@ List<RouteBase> buildSalesRoutes() {
         if (cardId == null) {
           return AppShellUnderConstructionPage(
             sectionTitle: l10n.shellNavSalesLabel,
+          );
+        }
+
+        if (cardId == 'cashback') {
+          return ChangeNotifierProvider<SalesCashbackController>(
+            create: (_) => SalesCashbackController(
+              targets: getIt<AgentQueryTargetResolver>(),
+              branches: getIt<LoadCadastroFilialPageUseCase>(),
+              summaries: getIt<CashbackSummaryRepository>(),
+              details: getIt<CashbackDetailsRepository>(),
+              events: getIt<AuthSessionEvents>(),
+              cancelBinder: _wireSalesAgentSqlRelayCancel,
+            ),
+            child: const SalesCashbackHubPage(),
           );
         }
 

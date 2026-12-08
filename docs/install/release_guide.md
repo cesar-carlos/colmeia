@@ -3,6 +3,26 @@
 Windows and Android release workflow. Web builds and hosting are documented
 in the [Web guide](web_guide.md). Native iOS releases are discontinued.
 
+## Version 1.7.0+42 — 2026-12-08
+
+Adds Cashback reports with authorized branch selection, summary indicators,
+monthly charts, cohort utilization percentage and server-paginated customer and
+review grids. Filters use the existing report sheet and preserve the visual
+identity in light/dark themes and mobile/desktop layouts. Missing optional tables
+are distinguished from incompatible schemas and temporary query failures.
+
+The expiry-balance estimate remains excluded from the UI pending validation of
+ERP expiration-writeoff semantics. Cashback does not extend offline packages or
+the automatic refresh scheduler in this release.
+
+Validation before release: 55 Cashback unit tests, 10 existing grid/pagination
+tests, live summary and detail SQL tests, and four visual theme/size combinations.
+Live customer pagination returned 20 + 17 records (37 total), an empty third page,
+and stable results on return; review pagination returned one record and an empty
+second page. Visual checks used fixtures; database checks used the real repository
+and authorized agent. See the Cashback section of
+`../bridge_agent_sql_api_options.md` for scope and limitations.
+
 ## Version 1.6.18+41 — 2026-11-28
 
 Corrects false offline indicators by publishing the resolved catalog presence

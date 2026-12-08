@@ -16,6 +16,7 @@ class AppInlinePaginationBarStyle {
     this.previousButtonStyle,
     this.nextButtonStyle,
     this.buttonsExpanded = true,
+    this.stackMobileButtons = false,
     this.centerLiveRegion = false,
   });
 
@@ -24,6 +25,9 @@ class AppInlinePaginationBarStyle {
   final ButtonStyle? previousButtonStyle;
   final ButtonStyle? nextButtonStyle;
   final bool buttonsExpanded;
+
+  /// Full-width vertical actions when mobile labels need more room.
+  final bool stackMobileButtons;
 
   /// When true, the center region is exposed as an accessibility live region.
   /// Prefer false unless the center text updates in place and should be
@@ -136,6 +140,7 @@ class AppInlinePaginationBar extends StatelessWidget {
       return _MobilePaginationLayout(
         spacing: spacing,
         buttonsExpanded: style.buttonsExpanded,
+        stackButtons: style.stackMobileButtons,
         center: labeledCenter,
         previousButton: previousButton,
         nextButton: nextButton,
@@ -158,6 +163,7 @@ class _MobilePaginationLayout extends StatelessWidget {
   const _MobilePaginationLayout({
     required this.spacing,
     required this.buttonsExpanded,
+    required this.stackButtons,
     required this.center,
     required this.previousButton,
     required this.nextButton,
@@ -165,6 +171,7 @@ class _MobilePaginationLayout extends StatelessWidget {
 
   final double spacing;
   final bool buttonsExpanded;
+  final bool stackButtons;
   final Widget center;
   final Widget previousButton;
   final Widget nextButton;
@@ -177,13 +184,18 @@ class _MobilePaginationLayout extends StatelessWidget {
       children: <Widget>[
         center,
         SizedBox(height: spacing),
-        Row(
-          children: <Widget>[
-            ..._paginationBarMaybeExpand(buttonsExpanded, previousButton),
-            SizedBox(width: spacing),
-            ..._paginationBarMaybeExpand(buttonsExpanded, nextButton),
-          ],
-        ),
+        if (stackButtons) ...[
+          previousButton,
+          SizedBox(height: spacing),
+          nextButton,
+        ] else
+          Row(
+            children: <Widget>[
+              ..._paginationBarMaybeExpand(buttonsExpanded, previousButton),
+              SizedBox(width: spacing),
+              ..._paginationBarMaybeExpand(buttonsExpanded, nextButton),
+            ],
+          ),
       ],
     );
   }

@@ -5330,4 +5330,328 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get salesAsyncSearchClientTokenUnavailable =>
       'Client token unavailable for this branch.';
+
+  @override
+  String get cashbackResourceUnavailable =>
+      'Cashback is not available in this database.';
+
+  @override
+  String get cashbackIncompatibleSchema =>
+      'The database structure is incompatible with this cashback indicator.';
+
+  @override
+  String get cashbackUnavailableTitle => 'Cashback unavailable';
+
+  @override
+  String get cashbackHubTitle => 'Cashback';
+
+  @override
+  String get cashbackHubSubtitle => 'Credits, usage and expiry in one place.';
+
+  @override
+  String get cashbackFlowSectionTitle => 'Flow and usage';
+
+  @override
+  String get cashbackFlowSectionDescription =>
+      'Cashback generated, redeemed and reversed, monthly trends, cohort adoption and time to first use.';
+
+  @override
+  String get cashbackBalanceSectionTitle => 'Balances and expiry';
+
+  @override
+  String get cashbackBalanceSectionDescription =>
+      'Current balance, expiry bands and a searchable, paginated list of customers with credits nearing expiry.';
+
+  @override
+  String get cashbackReviewSectionTitle => 'Reconciliation and statuses';
+
+  @override
+  String get cashbackReviewSectionDescription =>
+      'Summary and list of items requiring review, plus counts and nominal values by ERP status.';
+
+  @override
+  String get cashbackEstimateSectionTitle => 'Balance at expiry · Estimate';
+
+  @override
+  String get cashbackEstimateSectionDescription =>
+      'Estimate from movements through expiry. ERP expiry write-offs still require validation; not yet available as a definitive indicator.';
+
+  @override
+  String get cashbackUiAgent => 'Agent';
+
+  @override
+  String get cashbackUiBranch => 'Branch';
+
+  @override
+  String get cashbackUiReport => 'Indicator';
+
+  @override
+  String get cashbackUiPeriod => 'Inclusive period';
+
+  @override
+  String get cashbackUiDays => 'Expiry window (days)';
+
+  @override
+  String get cashbackUiObservation => 'Cohort observation (days)';
+
+  @override
+  String get cashbackUiSearch => 'Find customer';
+
+  @override
+  String get cashbackUiMobile => 'Mobile filled in';
+
+  @override
+  String get cashbackUiAll => 'All';
+
+  @override
+  String get cashbackUiYes => 'Yes';
+
+  @override
+  String get cashbackUiNo => 'No';
+
+  @override
+  String get cashbackUiApply => 'Load data';
+
+  @override
+  String get cashbackUiInvalid => 'Check the entered value.';
+
+  @override
+  String get cashbackUiChoose => 'Select a branch and an indicator to query.';
+
+  @override
+  String get cashbackUiEmpty => 'No results for the selected filters.';
+
+  @override
+  String get cashbackUiMonthly => 'Monthly trend';
+
+  @override
+  String get cashbackUiReference => 'Reference date';
+
+  @override
+  String get cashbackUiCollected => 'Collected';
+
+  @override
+  String get cashbackUiPage => 'Page';
+
+  @override
+  String get cashbackUiRecords => 'records';
+
+  @override
+  String get cashbackUiNextExpiry => 'Next expiry';
+
+  @override
+  String get cashbackUiWindowAmount => 'Window amount';
+
+  @override
+  String get cashbackUiNextAmount => 'Amount at next expiry';
+
+  @override
+  String get cashbackUiRelease => 'Release';
+
+  @override
+  String get cashbackUiItem => 'Item';
+
+  @override
+  String get cashbackUiRate => 'Customers who used cashback';
+
+  @override
+  String get cashbackUiAverage => 'Average time (days)';
+
+  @override
+  String get cashbackUiLimits =>
+      'Counts per database/branch. Cohort and first use include gross redemptions, even if later reversed. Status values are nominal, not balances. A filled mobile field does not guarantee a valid contact.';
+
+  @override
+  String get cashbackUiIndicatorFlow => 'Cashback flow';
+
+  @override
+  String get cashbackUiIndicatorBalance => 'Balance and expiry';
+
+  @override
+  String get cashbackUiIndicatorCustomers => 'Customers with expiring credits';
+
+  @override
+  String get cashbackUiIndicatorCohort => 'Cashback usage (cohort)';
+
+  @override
+  String get cashbackUiIndicatorRedemptionTime => 'Time to first use';
+
+  @override
+  String get cashbackUiIndicatorExpiryEstimate =>
+      'Balance at expiry (estimate)';
+
+  @override
+  String get cashbackUiIndicatorReviewSummary => 'Review by reason';
+
+  @override
+  String get cashbackUiIndicatorReviewItems => 'Items for review';
+
+  @override
+  String get cashbackUiIndicatorSituations => 'ERP statuses';
+
+  @override
+  String get cashbackUiMetricGenerated => 'Generated';
+
+  @override
+  String get cashbackUiMetricRedeemedGross => 'Gross redeemed';
+
+  @override
+  String get cashbackUiMetricReversed => 'Reversed';
+
+  @override
+  String get cashbackUiMetricRedeemedNet => 'Net redeemed';
+
+  @override
+  String get cashbackUiMetricCreditedCustomers => 'Customers credited';
+
+  @override
+  String get cashbackUiMetricRedeemedCustomers => 'Customers redeeming';
+
+  @override
+  String get cashbackUiMetricBalance => 'Current balance';
+
+  @override
+  String get cashbackUiMetricExpiringBalance => 'Balance expiring in window';
+
+  @override
+  String get cashbackUiMetricExpiringCustomers => 'Customers expiring';
+
+  @override
+  String get cashbackUiMetricToday => 'Expires today';
+
+  @override
+  String get cashbackUiMetricNextSevenDays =>
+      'Expires within 7 days (except today)';
+
+  @override
+  String get cashbackUiMetricEightToThirtyDays => 'Expires in 8–30 days';
+
+  @override
+  String get cashbackUiMetricAfterThirtyDays => 'Expires after 30 days';
+
+  @override
+  String get cashbackUiMetricNoExpiry => 'No expiry';
+
+  @override
+  String get cashbackUiMetricObservedCustomers => 'Observed customers';
+
+  @override
+  String get cashbackUiMetricParticipatingCustomers => 'Customers redeeming';
+
+  @override
+  String get cashbackUiMetricSampleItems => 'Sample items';
+
+  @override
+  String get cashbackUiMetricTotalDays => 'Sum of days';
+
+  @override
+  String get cashbackUiMetricMinDays => 'Minimum days';
+
+  @override
+  String get cashbackUiMetricMaxDays => 'Maximum days';
+
+  @override
+  String get cashbackUiMetricLeftoverItems => 'Items with balance';
+
+  @override
+  String get cashbackUiMetricLeftoverBalance => 'Estimated balance';
+
+  @override
+  String get cashbackUiMetricItems => 'Items';
+
+  @override
+  String get cashbackUiMetricNominalValue => 'Nominal value';
+
+  @override
+  String get cashbackUiMetricExpiredItems => 'Expired items';
+
+  @override
+  String get cashbackUiReasonExpired => 'Expired';
+
+  @override
+  String get cashbackUiReasonMissingRelease => 'Missing release';
+
+  @override
+  String get cashbackUiReasonFutureRelease => 'Future release';
+
+  @override
+  String get cashbackUiReasonMissingBalance => 'Missing balance';
+
+  @override
+  String get cashbackUiReasonNullBalance => 'Null balance';
+
+  @override
+  String get cashbackUiReasonNonPositiveBalance => 'Zero or negative balance';
+
+  @override
+  String cashbackUiPagination(int page, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records',
+      one: '1 record',
+    );
+    return 'Page $page · $_temp0';
+  }
+
+  @override
+  String cashbackUiCohortWindow(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days calendar days',
+      one: '1 calendar day',
+    );
+    return 'Observation window: $_temp0';
+  }
+
+  @override
+  String get cashbackUiCohortCalculationTitle =>
+      'How this percentage is calculated';
+
+  @override
+  String get cashbackUiCohortCalculation =>
+      'Eligible customers who redeemed within the window ÷ eligible observed customers × 100. Counts are distinct within the selected period and branch; monthly percentages are not added together.';
+
+  @override
+  String get cashbackUiCohortEligibility =>
+      'The window starts when credit becomes available for use (the later of generation and release). Only credits with a completed window and sufficient validity are included. Redemptions count even if subsequently reversed.';
+
+  @override
+  String get cashbackUiCohortMeaning =>
+      'This indicator measures cashback usage. It does not prove a new purchase or that the campaign caused the customer to return.';
+
+  @override
+  String get cashbackUiCohortNoSample =>
+      'Without eligible customers with a completed observation window, the percentage cannot be calculated.';
+
+  @override
+  String get cashbackBranchScopeUnavailable =>
+      'The internal branch scope for Cashback could not be resolved. Company 1 / branch 1, used as the report default, is missing from the selected database. Ask the database administrator to check its configuration.';
+
+  @override
+  String get cashbackGridCode => 'Code';
+
+  @override
+  String get cashbackGridCustomer => 'Customer';
+
+  @override
+  String get cashbackGridReason => 'Reason';
+
+  @override
+  String cashbackGridRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'records',
+      one: 'record',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get cashbackGridShowing => 'Showing ';
+
+  @override
+  String get cashbackGridOf => ' of ';
 }

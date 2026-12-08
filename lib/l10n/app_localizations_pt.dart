@@ -2610,7 +2610,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get reportIncompleteMessage =>
-      'Resultado incompleto. Tente novamente antes de compartilhar ou exportar.';
+      'Incomplete result. Retry before sharing or exporting.';
 
   @override
   String get reportLoadErrorTitle => 'Não foi possível carregar os dados';
@@ -5398,6 +5398,334 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get salesAsyncSearchClientTokenUnavailable =>
       'Token do cliente indisponível para esta filial.';
+
+  @override
+  String get cashbackResourceUnavailable =>
+      'Cashback não disponível nesta base.';
+
+  @override
+  String get cashbackIncompatibleSchema =>
+      'A estrutura da base é incompatível com este indicador de cashback.';
+
+  @override
+  String get cashbackUnavailableTitle => 'Cashback indisponível';
+
+  @override
+  String get cashbackHubTitle => 'Cashback';
+
+  @override
+  String get cashbackHubSubtitle =>
+      'Créditos, utilização e vencimentos em um só lugar.';
+
+  @override
+  String get cashbackFlowSectionTitle => 'Fluxo e utilização';
+
+  @override
+  String get cashbackFlowSectionDescription =>
+      'Cashback gerado, resgatado e estornado, evolução mensal, adesão por coorte e prazo até o primeiro uso.';
+
+  @override
+  String get cashbackBalanceSectionTitle => 'Saldos e vencimentos';
+
+  @override
+  String get cashbackBalanceSectionDescription =>
+      'Saldo vigente, faixas de vencimento e lista de clientes com créditos a vencer, com busca e paginação.';
+
+  @override
+  String get cashbackReviewSectionTitle => 'Conferência e situações';
+
+  @override
+  String get cashbackReviewSectionDescription =>
+      'Resumo e lista de itens que precisam de conferência, além das quantidades e valores nominais por situação no ERP.';
+
+  @override
+  String get cashbackEstimateSectionTitle => 'Saldo no vencimento · Estimativa';
+
+  @override
+  String get cashbackEstimateSectionDescription =>
+      'Estimativa pelos movimentos até o vencimento. Pendente de homologação das baixas de expiração do ERP; ainda não disponível como indicador definitivo.';
+
+  @override
+  String get cashbackUiAgent => 'Agente';
+
+  @override
+  String get cashbackUiBranch => 'Filial';
+
+  @override
+  String get cashbackUiReport => 'Indicador';
+
+  @override
+  String get cashbackUiPeriod => 'Período inclusivo';
+
+  @override
+  String get cashbackUiDays => 'Janela de vencimento (dias)';
+
+  @override
+  String get cashbackUiObservation => 'Observação da coorte (dias)';
+
+  @override
+  String get cashbackUiSearch => 'Buscar cliente';
+
+  @override
+  String get cashbackUiMobile => 'Celular preenchido';
+
+  @override
+  String get cashbackUiAll => 'Todos';
+
+  @override
+  String get cashbackUiYes => 'Sim';
+
+  @override
+  String get cashbackUiNo => 'Não';
+
+  @override
+  String get cashbackUiApply => 'Consultar';
+
+  @override
+  String get cashbackUiInvalid => 'Revise o valor informado.';
+
+  @override
+  String get cashbackUiChoose =>
+      'Selecione uma filial e um indicador para consultar.';
+
+  @override
+  String get cashbackUiEmpty =>
+      'Nenhum resultado para os filtros selecionados.';
+
+  @override
+  String get cashbackUiMonthly => 'Evolução mensal';
+
+  @override
+  String get cashbackUiReference => 'Data de referência';
+
+  @override
+  String get cashbackUiCollected => 'Coleta';
+
+  @override
+  String get cashbackUiPage => 'Página';
+
+  @override
+  String get cashbackUiRecords => 'registros';
+
+  @override
+  String get cashbackUiNextExpiry => 'Próximo vencimento';
+
+  @override
+  String get cashbackUiWindowAmount => 'Valor na janela';
+
+  @override
+  String get cashbackUiNextAmount => 'Valor no próximo vencimento';
+
+  @override
+  String get cashbackUiRelease => 'Liberação';
+
+  @override
+  String get cashbackUiItem => 'Item';
+
+  @override
+  String get cashbackUiRate => 'Clientes que utilizaram o cashback';
+
+  @override
+  String get cashbackUiAverage => 'Prazo médio (dias)';
+
+  @override
+  String get cashbackUiLimits =>
+      'Contagens por base/filial. Coorte e primeiro uso consideram resgates brutos, mesmo com estorno posterior. Valores por situação são nominais, não saldos. Celular preenchido não garante contato válido.';
+
+  @override
+  String get cashbackUiIndicatorFlow => 'Fluxo de cashback';
+
+  @override
+  String get cashbackUiIndicatorBalance => 'Saldo e vencimentos';
+
+  @override
+  String get cashbackUiIndicatorCustomers => 'Clientes a vencer';
+
+  @override
+  String get cashbackUiIndicatorCohort => 'Utilização do cashback (coorte)';
+
+  @override
+  String get cashbackUiIndicatorRedemptionTime => 'Prazo até primeiro uso';
+
+  @override
+  String get cashbackUiIndicatorExpiryEstimate =>
+      'Saldo no vencimento (estimativa)';
+
+  @override
+  String get cashbackUiIndicatorReviewSummary => 'Conferência por motivo';
+
+  @override
+  String get cashbackUiIndicatorReviewItems => 'Itens para conferência';
+
+  @override
+  String get cashbackUiIndicatorSituations => 'Situações do ERP';
+
+  @override
+  String get cashbackUiMetricGenerated => 'Gerado';
+
+  @override
+  String get cashbackUiMetricRedeemedGross => 'Resgatado bruto';
+
+  @override
+  String get cashbackUiMetricReversed => 'Estornado';
+
+  @override
+  String get cashbackUiMetricRedeemedNet => 'Resgatado líquido';
+
+  @override
+  String get cashbackUiMetricCreditedCustomers => 'Clientes com crédito';
+
+  @override
+  String get cashbackUiMetricRedeemedCustomers => 'Clientes com resgate';
+
+  @override
+  String get cashbackUiMetricBalance => 'Saldo vigente';
+
+  @override
+  String get cashbackUiMetricExpiringBalance => 'Saldo a vencer na janela';
+
+  @override
+  String get cashbackUiMetricExpiringCustomers => 'Clientes a vencer';
+
+  @override
+  String get cashbackUiMetricToday => 'Vence hoje';
+
+  @override
+  String get cashbackUiMetricNextSevenDays =>
+      'Vence em até 7 dias (exceto hoje)';
+
+  @override
+  String get cashbackUiMetricEightToThirtyDays => 'Vence de 8 a 30 dias';
+
+  @override
+  String get cashbackUiMetricAfterThirtyDays => 'Vence após 30 dias';
+
+  @override
+  String get cashbackUiMetricNoExpiry => 'Sem validade';
+
+  @override
+  String get cashbackUiMetricObservedCustomers => 'Clientes observados';
+
+  @override
+  String get cashbackUiMetricParticipatingCustomers =>
+      'Clientes que resgataram';
+
+  @override
+  String get cashbackUiMetricSampleItems => 'Itens na amostra';
+
+  @override
+  String get cashbackUiMetricTotalDays => 'Soma dos dias';
+
+  @override
+  String get cashbackUiMetricMinDays => 'Mínimo de dias';
+
+  @override
+  String get cashbackUiMetricMaxDays => 'Máximo de dias';
+
+  @override
+  String get cashbackUiMetricLeftoverItems => 'Itens com sobra';
+
+  @override
+  String get cashbackUiMetricLeftoverBalance => 'Saldo estimado';
+
+  @override
+  String get cashbackUiMetricItems => 'Itens';
+
+  @override
+  String get cashbackUiMetricNominalValue => 'Valor nominal';
+
+  @override
+  String get cashbackUiMetricExpiredItems => 'Itens vencidos';
+
+  @override
+  String get cashbackUiReasonExpired => 'Vencido';
+
+  @override
+  String get cashbackUiReasonMissingRelease => 'Sem liberação';
+
+  @override
+  String get cashbackUiReasonFutureRelease => 'Liberação futura';
+
+  @override
+  String get cashbackUiReasonMissingBalance => 'Saldo não encontrado';
+
+  @override
+  String get cashbackUiReasonNullBalance => 'Saldo nulo';
+
+  @override
+  String get cashbackUiReasonNonPositiveBalance => 'Saldo zero ou negativo';
+
+  @override
+  String cashbackUiPagination(int page, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registros',
+      one: '1 registro',
+    );
+    return 'Página $page · $_temp0';
+  }
+
+  @override
+  String cashbackUiCohortWindow(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days dias corridos',
+      one: '1 dia corrido',
+    );
+    return 'Janela de observação: $_temp0';
+  }
+
+  @override
+  String get cashbackUiCohortCalculationTitle =>
+      'Como este percentual é calculado';
+
+  @override
+  String get cashbackUiCohortCalculation =>
+      'Clientes elegíveis que resgataram na janela ÷ clientes elegíveis observados × 100. As contagens são distintas no período e na filial selecionados; os percentuais mensais não são somados.';
+
+  @override
+  String get cashbackUiCohortEligibility =>
+      'A janela começa quando o crédito fica disponível para uso (a data mais recente entre geração e liberação). Só entram créditos cuja janela já terminou e cuja validade cobre toda a janela. O resgate é considerado mesmo se houver estorno posterior.';
+
+  @override
+  String get cashbackUiCohortMeaning =>
+      'Este indicador mede utilização do cashback. Não comprova uma nova compra nem que o retorno foi causado pela campanha.';
+
+  @override
+  String get cashbackUiCohortNoSample =>
+      'Sem clientes elegíveis na janela completa, o percentual não pode ser calculado.';
+
+  @override
+  String get cashbackBranchScopeUnavailable =>
+      'Não foi possível resolver o cadastro interno desta filial para o Cashback. A empresa 1 / filial 1, utilizada como padrão nos relatórios, não consta na base selecionada. Verifique o cadastro da base com o responsável.';
+
+  @override
+  String get cashbackGridCode => 'Código';
+
+  @override
+  String get cashbackGridCustomer => 'Cliente';
+
+  @override
+  String get cashbackGridReason => 'Motivo';
+
+  @override
+  String cashbackGridRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'registros',
+      one: 'registro',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get cashbackGridShowing => 'Mostrando ';
+
+  @override
+  String get cashbackGridOf => ' de ';
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -10787,4 +11115,332 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get salesAsyncSearchClientTokenUnavailable =>
       'Token do cliente indisponível para esta filial.';
+
+  @override
+  String get cashbackResourceUnavailable =>
+      'Cashback não disponível nesta base.';
+
+  @override
+  String get cashbackIncompatibleSchema =>
+      'A estrutura da base é incompatível com este indicador de cashback.';
+
+  @override
+  String get cashbackUnavailableTitle => 'Cashback indisponível';
+
+  @override
+  String get cashbackHubTitle => 'Cashback';
+
+  @override
+  String get cashbackHubSubtitle =>
+      'Créditos, utilização e vencimentos em um só lugar.';
+
+  @override
+  String get cashbackFlowSectionTitle => 'Fluxo e utilização';
+
+  @override
+  String get cashbackFlowSectionDescription =>
+      'Cashback gerado, resgatado e estornado, evolução mensal, adesão por coorte e prazo até o primeiro uso.';
+
+  @override
+  String get cashbackBalanceSectionTitle => 'Saldos e vencimentos';
+
+  @override
+  String get cashbackBalanceSectionDescription =>
+      'Saldo vigente, faixas de vencimento e lista de clientes com créditos a vencer, com busca e paginação.';
+
+  @override
+  String get cashbackReviewSectionTitle => 'Conferência e situações';
+
+  @override
+  String get cashbackReviewSectionDescription =>
+      'Resumo e lista de itens que precisam de conferência, além das quantidades e valores nominais por situação no ERP.';
+
+  @override
+  String get cashbackEstimateSectionTitle => 'Saldo no vencimento · Estimativa';
+
+  @override
+  String get cashbackEstimateSectionDescription =>
+      'Estimativa pelos movimentos até o vencimento. Pendente de homologação das baixas de expiração do ERP; ainda não disponível como indicador definitivo.';
+
+  @override
+  String get cashbackUiAgent => 'Agente';
+
+  @override
+  String get cashbackUiBranch => 'Filial';
+
+  @override
+  String get cashbackUiReport => 'Indicador';
+
+  @override
+  String get cashbackUiPeriod => 'Período inclusivo';
+
+  @override
+  String get cashbackUiDays => 'Janela de vencimento (dias)';
+
+  @override
+  String get cashbackUiObservation => 'Observação da coorte (dias)';
+
+  @override
+  String get cashbackUiSearch => 'Buscar cliente';
+
+  @override
+  String get cashbackUiMobile => 'Celular preenchido';
+
+  @override
+  String get cashbackUiAll => 'Todos';
+
+  @override
+  String get cashbackUiYes => 'Sim';
+
+  @override
+  String get cashbackUiNo => 'Não';
+
+  @override
+  String get cashbackUiApply => 'Consultar';
+
+  @override
+  String get cashbackUiInvalid => 'Revise o valor informado.';
+
+  @override
+  String get cashbackUiChoose =>
+      'Selecione uma filial e um indicador para consultar.';
+
+  @override
+  String get cashbackUiEmpty =>
+      'Nenhum resultado para os filtros selecionados.';
+
+  @override
+  String get cashbackUiMonthly => 'Evolução mensal';
+
+  @override
+  String get cashbackUiReference => 'Data de referência';
+
+  @override
+  String get cashbackUiCollected => 'Coleta';
+
+  @override
+  String get cashbackUiPage => 'Página';
+
+  @override
+  String get cashbackUiRecords => 'registros';
+
+  @override
+  String get cashbackUiNextExpiry => 'Próximo vencimento';
+
+  @override
+  String get cashbackUiWindowAmount => 'Valor na janela';
+
+  @override
+  String get cashbackUiNextAmount => 'Valor no próximo vencimento';
+
+  @override
+  String get cashbackUiRelease => 'Liberação';
+
+  @override
+  String get cashbackUiItem => 'Item';
+
+  @override
+  String get cashbackUiRate => 'Clientes que utilizaram o cashback';
+
+  @override
+  String get cashbackUiAverage => 'Prazo médio (dias)';
+
+  @override
+  String get cashbackUiLimits =>
+      'Contagens por base/filial. Coorte e primeiro uso consideram resgates brutos, mesmo com estorno posterior. Valores por situação são nominais, não saldos. Celular preenchido não garante contato válido.';
+
+  @override
+  String get cashbackUiIndicatorFlow => 'Fluxo de cashback';
+
+  @override
+  String get cashbackUiIndicatorBalance => 'Saldo e vencimentos';
+
+  @override
+  String get cashbackUiIndicatorCustomers => 'Clientes a vencer';
+
+  @override
+  String get cashbackUiIndicatorCohort => 'Utilização do cashback (coorte)';
+
+  @override
+  String get cashbackUiIndicatorRedemptionTime => 'Prazo até primeiro uso';
+
+  @override
+  String get cashbackUiIndicatorExpiryEstimate =>
+      'Saldo no vencimento (estimativa)';
+
+  @override
+  String get cashbackUiIndicatorReviewSummary => 'Conferência por motivo';
+
+  @override
+  String get cashbackUiIndicatorReviewItems => 'Itens para conferência';
+
+  @override
+  String get cashbackUiIndicatorSituations => 'Situações do ERP';
+
+  @override
+  String get cashbackUiMetricGenerated => 'Gerado';
+
+  @override
+  String get cashbackUiMetricRedeemedGross => 'Resgatado bruto';
+
+  @override
+  String get cashbackUiMetricReversed => 'Estornado';
+
+  @override
+  String get cashbackUiMetricRedeemedNet => 'Resgatado líquido';
+
+  @override
+  String get cashbackUiMetricCreditedCustomers => 'Clientes com crédito';
+
+  @override
+  String get cashbackUiMetricRedeemedCustomers => 'Clientes com resgate';
+
+  @override
+  String get cashbackUiMetricBalance => 'Saldo vigente';
+
+  @override
+  String get cashbackUiMetricExpiringBalance => 'Saldo a vencer na janela';
+
+  @override
+  String get cashbackUiMetricExpiringCustomers => 'Clientes a vencer';
+
+  @override
+  String get cashbackUiMetricToday => 'Vence hoje';
+
+  @override
+  String get cashbackUiMetricNextSevenDays =>
+      'Vence em até 7 dias (exceto hoje)';
+
+  @override
+  String get cashbackUiMetricEightToThirtyDays => 'Vence de 8 a 30 dias';
+
+  @override
+  String get cashbackUiMetricAfterThirtyDays => 'Vence após 30 dias';
+
+  @override
+  String get cashbackUiMetricNoExpiry => 'Sem validade';
+
+  @override
+  String get cashbackUiMetricObservedCustomers => 'Clientes observados';
+
+  @override
+  String get cashbackUiMetricParticipatingCustomers =>
+      'Clientes que resgataram';
+
+  @override
+  String get cashbackUiMetricSampleItems => 'Itens na amostra';
+
+  @override
+  String get cashbackUiMetricTotalDays => 'Soma dos dias';
+
+  @override
+  String get cashbackUiMetricMinDays => 'Mínimo de dias';
+
+  @override
+  String get cashbackUiMetricMaxDays => 'Máximo de dias';
+
+  @override
+  String get cashbackUiMetricLeftoverItems => 'Itens com sobra';
+
+  @override
+  String get cashbackUiMetricLeftoverBalance => 'Saldo estimado';
+
+  @override
+  String get cashbackUiMetricItems => 'Itens';
+
+  @override
+  String get cashbackUiMetricNominalValue => 'Valor nominal';
+
+  @override
+  String get cashbackUiMetricExpiredItems => 'Itens vencidos';
+
+  @override
+  String get cashbackUiReasonExpired => 'Vencido';
+
+  @override
+  String get cashbackUiReasonMissingRelease => 'Sem liberação';
+
+  @override
+  String get cashbackUiReasonFutureRelease => 'Liberação futura';
+
+  @override
+  String get cashbackUiReasonMissingBalance => 'Saldo não encontrado';
+
+  @override
+  String get cashbackUiReasonNullBalance => 'Saldo nulo';
+
+  @override
+  String get cashbackUiReasonNonPositiveBalance => 'Saldo zero ou negativo';
+
+  @override
+  String cashbackUiPagination(int page, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registros',
+      one: '1 registro',
+    );
+    return 'Página $page · $_temp0';
+  }
+
+  @override
+  String cashbackUiCohortWindow(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days dias corridos',
+      one: '1 dia corrido',
+    );
+    return 'Janela de observação: $_temp0';
+  }
+
+  @override
+  String get cashbackUiCohortCalculationTitle =>
+      'Como este percentual é calculado';
+
+  @override
+  String get cashbackUiCohortCalculation =>
+      'Clientes elegíveis que resgataram na janela ÷ clientes elegíveis observados × 100. As contagens são distintas no período e na filial selecionados; os percentuais mensais não são somados.';
+
+  @override
+  String get cashbackUiCohortEligibility =>
+      'A janela começa quando o crédito fica disponível para uso (a data mais recente entre geração e liberação). Só entram créditos cuja janela já terminou e cuja validade cobre toda a janela. O resgate é considerado mesmo se houver estorno posterior.';
+
+  @override
+  String get cashbackUiCohortMeaning =>
+      'Este indicador mede utilização do cashback. Não comprova uma nova compra nem que o retorno foi causado pela campanha.';
+
+  @override
+  String get cashbackUiCohortNoSample =>
+      'Sem clientes elegíveis na janela completa, o percentual não pode ser calculado.';
+
+  @override
+  String get cashbackBranchScopeUnavailable =>
+      'Não foi possível resolver o cadastro interno desta filial para o Cashback. A empresa 1 / filial 1, utilizada como padrão nos relatórios, não consta na base selecionada. Verifique o cadastro da base com o responsável.';
+
+  @override
+  String get cashbackGridCode => 'Código';
+
+  @override
+  String get cashbackGridCustomer => 'Cliente';
+
+  @override
+  String get cashbackGridReason => 'Motivo';
+
+  @override
+  String cashbackGridRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'registros',
+      one: 'registro',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get cashbackGridShowing => 'Mostrando ';
+
+  @override
+  String get cashbackGridOf => ' de ';
 }
