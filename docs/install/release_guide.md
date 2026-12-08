@@ -15,8 +15,9 @@ The overview summary now distributes its three remaining metrics evenly.
 
 Real repository tests verified purchases and customer pagination. Visual checks
 covered light/dark desktop/mobile using fixtures; these are separate from live SQL
-evidence. ERP expiration estimates remain excluded from the UI. See the Agent SQL
-options and Web guide for validation details and deployment evidence.
+evidence. ERP expiration estimates remain excluded from the UI. See the
+[Agent SQL contracts](../bridge_agent_sql_api_options.md#cashback-query-contracts-and-current-ui)
+and [Web guide](web_guide.md) for validation details and deployment evidence.
 
 Release preparation passed static analysis, 4,148 non-E2E tests (one pre-existing
 skip), formatting (2,478 files), 60 tooling tests, 31

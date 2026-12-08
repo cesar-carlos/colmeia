@@ -24,6 +24,30 @@ and a `RepaintBoundary` where applicable:
 
 **Sales — resultado mensal (`SalesMonthlyPnlPage`):** [`SalesMonthlyPnlBarChartCard`](../../lib/features/sales/presentation/widgets/sales_monthly_pnl_bar_chart_card.dart) adds grouped monthly bars via [`AppGroupedColumnChart`](../../lib/shared/widgets/charts/app_grouped_column_chart.dart) (sales on primary Y-axis, profit + merchandise cost on secondary), optional **Percentuais** mode via `AppComparisonBarChart` with **~150 ms** series animation (via `resolveChartAnimationDurationMs`, matching the overview lucratividade percent chart); bar-chart mode and percent metric persist via [`SalesPreferences`](../../lib/features/sales/data/sales_preferences.dart); horizontal scroll regions use stable keys in [`sales_monthly_pnl_chart_keys.dart`](../../lib/features/sales/presentation/sales_monthly_pnl_chart_keys.dart) for tests; complements the existing three-series line chart on the same aggregates.
 
+### Cashback reports
+
+Reports → Cashback (`/sales/cashback`) uses `SalesCashbackResults` for summary
+metrics and monthly flow/cohort series, and `SalesCashbackPurchasesResults` for
+purchases. Both reuse `AppStepLineChart` with markers for single-month series.
+Purchases provides monthly amount, sales count, average ticket and payment
+composition charts. Narrow layouts use `MM/yy` month labels; desktop uses
+localized month/year labels. Undefined ratios remain absent, never zero.
+
+Metrics use `AppMetricStatCard` and `AppResponsiveMetricStatGrid` with semantic
+icons and theme colors. Flow hides gross redemption and labels net redemption
+as **Resgate**; the underlying calculations remain unchanged.
+
+`SalesCashbackDetailsGrid` and `SalesCashbackPurchasesGrid` compose
+`AppReportGrid` with `AppTablePaginationFooter`. Pagination stays on the server;
+the footer sits outside the bounded grid scroll area. Loading a page preserves
+the grid space and outer scroll position. Purchases search/sort affects only
+the sales list, not summary cards or charts. Customers display phone presence
+from `Cliente.Telefone`; their item count is not a visible column.
+
+Filters reuse `SalesCardFilterTrigger`, `SalesFiltersSheetScaffold` and the
+single authorized branch picker. SQL semantics, availability and live-test
+limitations belong to the [Cashback contracts](../bridge_agent_sql_api_options.md#cashback-query-contracts-and-current-ui).
+
 ### Shared design-system catalog
 
 Each item below has a demo page under `Settings → Cardapio de UI → Graficos`

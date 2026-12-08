@@ -396,21 +396,32 @@ validação dos valores no banco real está pendente de autorização/resposta d
 agente. Não foram alteradas credenciais, políticas ou permissões para contornar
 a rejeição. Nenhum app debug estava disponível no DTD para hot reload.
 
-## Cashback: contratos de consulta para a futura UI
+## Cashback: query contracts and current UI
 
-Implementação em `agent_queries/{domain,data,application}/cashback`, baseada nas
-oito consultas de `cashback_indicadores_sql_anywhere16_v2.sql`. Não cria tabelas,
-índices ou operações de negócio e não altera o Plug Server. Não inclui telas.
+Implemented in `agent_queries/{domain,data,application}/cashback`, initially based
+on the eight queries in `cashback_indicadores_sql_anywhere16_v2.sql`, with the
+additional purchases queries. The UI is available through Reports → Cashback
+(`/sales/cashback`). No tables, indexes, business operations or Plug Server changes
+are introduced.
 
-O catálogo `CashbackCatalog` publica nove operações: fluxo, saldo, clientes a
-vencer, coorte, prazo de resgate, estimativa no vencimento, resumo de conferência,
-itens de conferência e situações. A consulta de conferência tem dois contratos.
+`CashbackCatalog` contains ten indicators: flow, purchases, balance, expiring
+customers, cohort, redemption time, expiry estimate, review summary, review items
+and ERP situations. Purchases exposes separate summary and paginated-sales
+operations. The expiry estimate remains excluded from the UI pending ERP business
+validation; catalog membership does not imply availability on every database.
+
+Current behavior is described below; dated validation entries record the scope
+of each check at that time. For the published version and final release checks,
+see the [release guide](install/release_guide.md) and
+[production evidence](install/web_guide.md#production-release-18043--2026-12-08).
 
 | Contrato | Entrada | Saída |
 | --- | --- | --- |
 | `CashbackSummaryRepository.load` | `CashbackExecution` e `CashbackSummaryQuery` selada | `CashbackSummary` |
 | `CashbackDetailsRepository.loadCustomers` | execução e `CashbackCustomersFilter` | página de `CashbackCustomer` |
 | `CashbackDetailsRepository.loadReviewItems` | execução e `CashbackReviewPageFilter` | página de `CashbackReviewItem` |
+| `CashbackPurchasesRepository.loadSummary` | execution and `CashbackPurchasesFilter` | totals and monthly series |
+| `CashbackPurchasesRepository.loadSales` | execution and `CashbackSalesFilter` | server-paginated sales |
 | `LoadCashbackAcrossAgents.call` | usuário e consultas por agentId | `CashbackConsolidated`, com estado por agente |
 
 `CashbackExecution` exige usuário e agente. `agentId` é o destino do RPC, não um
@@ -565,13 +576,14 @@ remove a qualificação de estimativa da consulta de saldo no vencimento.
   autorizado, usando `SalesBranchPickerControl`, como os demais relatórios.
   O escopo interno é empresa 1 / filial 1, confirmado no catálogo da base;
   não há consolidação entre agentes.
-- O seletor oferece fluxo, saldo/vencimentos, clientes a vencer, coorte, prazo
-  até primeiro uso, conferência resumida, itens de conferência e situações ERP.
-  Resumos usam agregações próprias do banco; gráficos mensais de fluxo e coorte
-  usam as séries retornadas, sem somar clientes distintos de meses diferentes.
+- The selector offers flow, purchases, balance/expiry, expiring customers,
+  cohort, redemption time, review summary, review items and ERP situations.
+  Summaries use database aggregates; monthly charts use the returned series,
+  without adding distinct customer counts across months.
 - Históricos recebem período inclusivo. Posição atual usa a referência do banco.
   Janela de vencimento e observação aceitam 1–365 dias (padrão sete). Clientes
-  aceitam busca e filtro de telefone; as duas listas paginam no banco (20 itens).
+  aceitam busca e filtro de telefone. Customers, review items and purchases
+  are paginated in the database (20 rows by default).
 - Cards exibem valores nulos como indisponíveis, sem convertê-los em zero.
   Data de referência, coleta e limitações dos indicadores aparecem na página.
   Ausência das tabelas, schema incompatível e falhas de conexão reutilizam a
@@ -603,17 +615,19 @@ remove a qualificação de estimativa da consulta de saldo no vencimento.
 - Corrigido overflow horizontal confirmado pelo Flutter no botão de próxima
   página. `AppPrimaryButton` limita o texto ao espaço restante com `Flexible`,
   inclusive durante carregamento com rótulo; preserva a API e semântica.
-  A paginação do Cashback opta por botões empilhados no mobile por meio de
-  `AppInlinePaginationBarStyle.stackMobileButtons`; o padrão das outras telas
-  permanece horizontal. Rótulos completos conferidos em 320 px com fonte 130%.
+  This initial review used inline pagination. The current details grids use
+  `AppTablePaginationFooter` (page number and arrows on mobile), as documented
+  in the grid review below.
 - As séries do Cashback agora usam `surfaceAccent` e `onTertiaryContainer` do
   tema. Substituem amarelo de baixo contraste sobre branco e marrom pouco
   visível no tema escuro, preservando a paleta central do Colmeia.
 - Contagens e totais de dias aparecem sem casas decimais artificiais; médias e
   percentuais mantêm precisão. Rodapé usa plural localizado (`1 registro`).
   A ação principal foi simplificada para `Consultar` para caber em telas estreitas.
-- Carregamento usa `SalesCashbackLoading` com `AppSkeleton` compartilhado,
-  sem exibir resultados anteriores ou dados privados de outra sessão.
+- Initial loading uses `SalesCashbackLoading` with shared `AppSkeleton`.
+  Page changes retain the displayed page and grid height while loading; a
+  session/scope change clears previous data. Query errors do not leave old
+  results presented as the requested page.
 - Verificação final: sem erros de renderização no console dos cenários
   revalidados; análise estática sem problemas; 16 testes existentes passaram
   (botões, paginação, controller e localização). Prévia Web debug recompilada.

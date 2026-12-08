@@ -13,8 +13,11 @@ been discontinued. Platform dependencies are maintained in
 
 The application includes authentication and token refresh, user/store scope,
 client-agent approval and requests, agent SQL execution, overview and sales
-dashboards, and sales maps. Shared report components support tabular views and
-exports; a standalone reports module is not an active navigation destination.
+dashboards, sales maps, and the Reports menu within the sales feature. Cashback
+reports include summaries, monthly charts and server-paginated lists, including
+purchases paid with cashback. Shared report components support tabular views and
+exports. The retired standalone `/reports` routes are distinct from the active
+Reports menu; Cashback opens at `/sales/cashback`.
 Backend authorization remains authoritative.
 
 Features live in `lib/features/`, with presentation, application, domain, and
