@@ -34,6 +34,8 @@ an authenticated production business-flow test. The local Web build uses Flutter
 
 Release runs: [Flutter CI](https://github.com/cesar-carlos/colmeia/actions/runs/48164163173)
 and [native release](https://github.com/cesar-carlos/colmeia/actions/runs/48164202119).
+Both workflows completed successfully. Windows EXE, signed Android APK/AAB and
+their SHA-256 files are published in v1.8.0; the Windows appcast was updated.
 Deployment documentation and subsequent appcast changes do not alter the Web
 artifact identified above.
 
