@@ -18,7 +18,8 @@ covered light/dark desktop/mobile using fixtures; these are separate from live S
 evidence. ERP expiration estimates remain excluded from the UI. See the Agent SQL
 options and Web guide for validation details and deployment evidence.
 
-Release preparation passed formatting (2,478 files), 60 tooling tests, 31
+Release preparation passed static analysis, 4,148 non-E2E tests (one pre-existing
+skip), formatting (2,478 files), 60 tooling tests, 31
 installer tests, the production Web build and all eight PWA browser/worker tests.
 The build uses local Flutter 3.50.2; tagged CI uses the repository-pinned SDK.
 

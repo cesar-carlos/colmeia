@@ -6,6 +6,37 @@ iOS development, CI builds, and App Store/TestFlight distribution are discontinu
 For the current implementation inventory, corrections and ordered backlog, see
 the [Web/PWA review plan](web_pwa_review_plan.md).
 
+## Production release 1.8.0+43 — 2026-12-08
+
+Published source `2cf62433155e4c3cf889580a67880bc869e42bfa` (tag `v1.8.0`)
+as PWA package `bfac0c7ac90a0a1c3429`. Adds Purchases with cashback and the
+report/contact/pagination corrections described in the release guide.
+
+All 57 files passed SHA-256 verification. Precache contains 52 files and
+51,157,773 bytes. Archive SHA-256:
+`a0d948a988a879e319f6884e517d7e0885603b051c48427a01e3e74a2f5c364f`.
+Evidence under `/var/www/colmeia/` includes `release-1.8.0-source.json`, checksums,
+verification logs, previous target and before/after container inventories.
+The atomic symlink switch retains `e47c5c1fa21e1ae92510` (1.7.0+42) for rollback.
+
+Public `/`, `/sales/cashback`, `/main.dart.js`, `/pwa-worker.js`, `/manifest.json`
+and `/version.json` returned HTTP 200 with hashes matching the local artifact.
+Version metadata confirms 1.8.0/build 43. Nginx validation passed and the service
+remained active; container IDs/names were unchanged. No service restart, Nginx
+reload, database migration or Plug Server change was performed.
+
+Local checks: clean static analysis, formatting of 2,478 files, 4,148 passing
+non-E2E tests and one pre-existing skip, 60 tooling tests, 31 installer tests and
+eight production PWA/browser scenarios. Live SQL and visual evidence remains in
+`../bridge_agent_sql_api_options.md`. Public route verification does not establish
+an authenticated production business-flow test. The local Web build uses Flutter
+3.50.2; CI validates the tagged source with the repository-pinned SDK.
+
+Release runs: [Flutter CI](https://github.com/cesar-carlos/colmeia/actions/runs/48164163173)
+and [native release](https://github.com/cesar-carlos/colmeia/actions/runs/48164202119).
+Deployment documentation and subsequent appcast changes do not alter the Web
+artifact identified above.
+
 ## Production release 1.7.0+42 — 2026-12-08
 
 Published source `01406b9887d179787e7dde3b495aac11c28a5193` (tag `v1.7.0`)
