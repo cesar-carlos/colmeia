@@ -1,6 +1,6 @@
 ---
 description: Arquitetura do Colmeia, roteamento, estado de apresentacao e DI
-globs: ["lib/**/*.dart"]
+globs: ["lib/app/**", "lib/core/di/**", "lib/features/*/presentation/routes/**", "lib/features/*/presentation/controllers/**", "lib/features/*/application/**", "test/core/di/**", "test/app/router/**"]
 ---
 
 # Colmeia - Arquitetura
@@ -140,25 +140,8 @@ sem trocar dados nem aplicar regra. Nesses casos:
   recebem `stop()` ou cancelamento de subscription na rota; `dispose` fica para
   o callback de registro do GetIt
 
-```dart
-// Registration pattern inside lib/core/di/injector_auth.dart
-void setupAuthDependencies(GetIt sl) {
-  sl.registerLazySingleton<AuthRepository>(
-    () => AuthRepositoryImpl(sl(), sl()),
-  );
-  sl.registerFactory<LoginUseCase>(
-    () => LoginUseCase(sl()),
-  );
-}
-
-// Composition pattern inside lib/core/di/injector.dart
-Future<void> setupDependencies() async {
-  final sl = GetIt.instance;
-  setupAuthDependencies(sl);
-  registerInjectorOverview(sl);
-  // ...
-}
-```
+Veja a composição em `_registerDependencies` de `lib/core/di/injector.dart`
+e um registro real em `registerInjectorAuth` de `lib/core/di/injector_auth.dart`.
 
 ## Referencias
 

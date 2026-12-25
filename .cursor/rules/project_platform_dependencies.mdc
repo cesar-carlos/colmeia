@@ -1,6 +1,6 @@
 ---
 description: Foco de plataforma do Colmeia e escolhas preferenciais de dependencias
-globs: ["lib/**/*.dart", "pubspec.yaml", "web/**", "android/**", "windows/**", "tool/**", ".github/workflows/**"]
+globs: ["pubspec.*", "web/**", "android/**", "windows/**", "installer/**", "tool/**", ".github/workflows/**", "lib/core/pwa/**", "lib/core/update/**", "lib/features/pwa/**", "lib/**/*_web.dart", "lib/**/*_io.dart", "lib/**/*_stub.dart", "test/features/pwa/**", "test/core/update/**"]
 ---
 
 # Colmeia - Plataforma e Dependencias

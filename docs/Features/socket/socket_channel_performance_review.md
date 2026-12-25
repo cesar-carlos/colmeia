@@ -3,7 +3,7 @@
 > Current socket/relay contract for Colmeia:
 > [`../../plug_server_docs_index_for_colmeia.md`](../../plug_server_docs_index_for_colmeia.md)
 > and [`../../bridge_agent_sql_api_options.md`](../../bridge_agent_sql_api_options.md).
-> Use these summaries for current PayloadFrame/relay defaults.
+> Historical measurements below use earlier settings. Check [current wave sizes](../../bridge_agent_sql_api_options.md#mergeall-executor-matrix-reference) before comparing runs.
 
 > Análise crítica do plano em `docs/Features/socket_consumer_channel_plan.md`
 > e designs companheiros (`consumer_socket_connection_design.md`,

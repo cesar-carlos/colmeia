@@ -4,7 +4,9 @@
 > [`../../plug_server_docs_index_for_colmeia.md`](../../plug_server_docs_index_for_colmeia.md)
 > e [`../../bridge_agent_sql_api_options.md`](../../bridge_agent_sql_api_options.md).
 
-> Status: **em execução, código em estado de handoff**. Tudo da Fase 1
+> Historical implementation snapshot. Use the [transport map](README.md) for current work.
+
+> Status na época: **em execução, código em estado de handoff**. Tudo da Fase 1
 > (PR-A → PR-J: conexão, dispatcher, lifecycle, métricas, jitter,
 > concurrency gate, coalescing, adaptive timeout, batch coordinator,
 > cancel token) + Fase 2 (PR-K PayloadFrame, PR-L relay primitives,

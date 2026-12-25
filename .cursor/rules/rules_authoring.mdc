@@ -34,6 +34,12 @@ agente.
 - Existing rules use Portuguese prose; preserve it for focused edits. New
   documentation and code comments follow `general_rules.mdc`.
 
+## Reuso em outros projetos
+
+Ao portar as regras, mantenha as globais e universais. Inclua as de Dart e
+Flutter apenas nos projetos correspondentes. Substitua as regras `project_*`
+pelas convenções do destino e confira os caminhos dos índices.
+
 ## Checklist
 
 - [ ] Este arquivo de rule tem uma unica preocupacao principal

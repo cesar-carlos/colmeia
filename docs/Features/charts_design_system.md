@@ -46,7 +46,7 @@ from `Cliente.Telefone`; their item count is not a visible column.
 
 Filters reuse `SalesCardFilterTrigger`, `SalesFiltersSheetScaffold` and the
 single authorized branch picker. SQL semantics, availability and live-test
-limitations belong to the [Cashback contracts](../bridge_agent_sql_api_options.md#cashback-query-contracts-and-current-ui).
+limitations belong to the [Cashback contracts](cashback_contracts.md).
 
 ### Shared design-system catalog
 

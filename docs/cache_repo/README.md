@@ -3,6 +3,16 @@
 Implementation reference for local storage and optional business-layer caching
 on agent SQL report repositories in Colmeia.
 
+## Change map
+
+| Change | Entry point | Focused checks |
+| --- | --- | --- |
+| Closed days or months | [Consolidation catalog](../../lib/features/agent_queries/domain/cache/consolidation_catalog.dart) and [rules](consolidation_rules.md) | [Catalog tests](../../test/features/agent_queries/domain/cache/consolidation_catalog_test.dart) |
+| Repository opt-in or invalidation | [Registration](di_registration.md) and [in-flight invalidation](architecture.md#in-flight-invalidation) | [Cache tests](testing.md) |
+| Browser or native storage | [Store factory](../../lib/core/cache/app_cache_store_factory.dart) and [platform storage](architecture.md#platform-storage) | [Storage regressions](testing.md#platform-storage-regressions) |
+| Scheduled refresh | [Coordinator](../../lib/features/agent_queries/application/sync/cache_refresh_coordinator.dart), [lifecycle](../../lib/app/cache_refresh_lifecycle.dart), [schedule](architecture.md#local-scheduled-refresh) | [Coordinator tests](../../test/features/agent_queries/application/sync/cache_refresh_coordinator_test.dart), [browser harness](../install/web_guide.md#operational-signals) |
+| Selected offline data or expired grant | [PWA implementation](../install/pwa.md) | [Open checks](../install/web_guide.md#recorded-validation-and-acceptance-gaps) |
+
 ## Purpose
 
 - Persist **closed** consolidated facts (by calendar day or month) so dashboards and

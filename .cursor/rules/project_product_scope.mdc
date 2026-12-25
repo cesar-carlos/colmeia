@@ -1,6 +1,6 @@
 ---
-description: Escopo do produto Colmeia, limites do MVP e modulos ativos
-globs: ["lib/**/*.dart"]
+description: Escopo do Colmeia, módulos ativos e limites do produto
+globs: ["lib/app/router/**", "lib/app/shell/**", "lib/features/*/presentation/routes/**", "lib/features/sales/domain/sales_card_descriptor.dart", "lib/features/pwa/domain/**"]
 ---
 
 # Colmeia - Escopo do Produto
@@ -8,7 +8,7 @@ globs: ["lib/**/*.dart"]
 ## Escopo
 
 Este arquivo registra o contexto especifico do produto: o que o app e, o que
-entra no MVP e quais modulos estao ativos ou previstos.
+faz parte da aplicação e quais módulos estão ativos.
 
 ## Visao Geral do Produto
 
@@ -18,37 +18,25 @@ entra no MVP e quais modulos estao ativos ou previstos.
 - A experiencia deve priorizar leitura de dados, segmentacao por loja, fluxos
   sensiveis a permissao e bom comportamento em rede real
 
-## Escopo Inicial do Produto
+## Estado atual
 
-- autenticacao e restauracao de sessao
-- contexto do usuario autenticado
-- controle de permissao por recurso e por loja
-- dashboard principal com KPIs e atalhos
-- dashboards detalhados com filtros
-- relatorios dinamicos com filtros, paginacao e ordenacao quando o modulo
-  estiver integrado
-- escolha e troca de loja ativa
-- preparacao para atualizacao eventual em tempo real
-
-## Estado Atual
-
-- O modulo de relatorios nao esta na navegacao nem em rotas ativas; URLs
-  legadas `/reports` redirecionam para o dashboard
-- Widgets tabulares de relatorio permanecem em `shared/widgets/reports/` para
-  demos e reuso futuro
+- `lib/app/router/app_routes.dart` define o menu. Visão geral abre em
+  `/dashboard`, Acompanhar vendas em `/sales-monitoring` e Relatórios em
+  `/sales`. Agentes e Perfil usam `/agents` e `/settings`.
+- `sales` mantém o catálogo e as rotas de relatórios, incluindo
+  `/sales/cashback`. Grids, paginação e exportação são componentes ativos
+  em `lib/shared/widgets/`.
+- O antigo módulo independente `/reports` foi retirado. O redirecionamento
+  de favoritos para o dashboard depende de `legacyReportsPathsRedirectToDashboard`.
 - O backend ainda pode enviar chaves legadas de permissao como `viewReports` e
   `reportGrants`; valores nao mapeados devem ser ignorados com seguranca
 
-## Limites do MVP
+## Limites do produto
 
-- Entregue primeiro login, restauracao de sessao, permissoes basicas, selecao
-  de loja ativa e dashboard principal
-- Trate relatorios como prioridade apenas quando o modulo estiver realmente
-  conectado a API
 - Transport and cache policies belong to `project_data_domain.mdc`.
 - PWA supports offline queries, filters, exports and local preferences from
   explicitly selected store packages covering the last 30 days, including
-  the current day as partial, with a server-issued 24-hour permission lease.
+  the current day as partial, with a server-issued permission lease of up to 24 hours.
 - Do not add queued remote business operations. Preserve existing action
   queues without expanding their purpose for offline mode.
 - Web Push covers agent-access approval and revocation with generic messages.
@@ -62,19 +50,14 @@ entra no MVP e quais modulos estao ativos ou previstos.
   rota
 - `user_context`: usuario autenticado, perfis, permissoes, lojas permitidas e
   loja ativa
-- `overview` and `sales`: active dashboard and sales panels, filters and KPIs
-- `reports`: modulo futuro para listagem, metadados, consulta, filtros,
-  paginacao, ordenacao e exportacao
-- `pwa`: installation, controlled updates, offline packages and Web Push
-- `settings` ou `profile`: preferencias, dados basicos do usuario e sessao
+- `overview` e `sales`: painéis, mapas, relatórios, filtros e KPIs
+- `client_agents`: autorização de agentes, solicitações e presença
+- `agent_meta`: metadados dos agentes
+- `agent_queries`: consultas, consolidação, cache e atualização agendada
+- `pwa`: instalação, atualização, pacotes offline e Web Push
+- `settings`: perfil e preferências
 
-## Integracao com agentes (Plug)
-
-Consultas ao SQL Server via hub seguem o contrato JSON-RPC do plug_server
-(`sql.execute`, tokens de cliente, limites de payload). Resumos no repositorio
-Colmeia: `docs/plug_server_docs_index_for_colmeia.md` (mapa da API/docs do hub)
-e `docs/bridge_agent_sql_api_options.md` (opcoes de execucao e batch). Detalhe
-de implementacao de SQL: `project_agent_sql.mdc`.
+Para payloads e E2E de consultas, siga `project_agent_sql.mdc`.
 
 ## Referencias
 

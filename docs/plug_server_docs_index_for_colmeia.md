@@ -1,6 +1,6 @@
 # plug_server docs index for Colmeia
 
-This file is a short routing map for Colmeia work. The normative contract stays
+For implementation paths and tests use the [transport map](Features/socket/README.md). The normative contract stays
 in the sibling `plug_server` repository under `docs/` and shared source
 constants.
 
@@ -148,7 +148,7 @@ verified fleet migration; a calendar date is not proof of compatibility:
 
 | Priority | Gap / boundary | Required evidence or next step |
 | --- | --- | --- |
-| High | PWA routes and real-provider Push are implemented in the server checkout, but last recorded live acceptance failed. | Deploy through the authorized operational workflow, then run full package and real-device Push acceptance. See [Web validation](install/web_guide.md#recorded-validation-and-acceptance-gaps); this review did not retry production. |
+| High | Live checks reached offline authorization and the enabled Push key. Full package publication and real delivery remain unverified. | Check the target environment and follow [Web acceptance](install/web_guide.md#recorded-validation-and-acceptance-gaps) for package and installed-browser verification. |
 | High | A shared HMAC signing secret configured through client assets or dart-defines is extractable from a Web build. | Do not ship the hub's signing secret in Colmeia Web. Verify the deployment's consumer signing policy separately from agent-to-hub signing, while retaining TLS, JWT and authorization checks; a strict shared-secret requirement needs an agreed browser-safe contract. |
 | High | Colmeia `AgentSqlCancelCommand` sends only `stream_id`, while the current hub validator requires `execution_id` or `request_id`. Unary/batch remote cancellation is also not wired. | Align execution identity from dispatch/stream responses before changing the payload; do not assume a stream ID equals an execution ID. Add cross-repository contract and live cancellation checks, preserving sibling/coalesced work. See [cancellation map](Features/socket/sql_cancel_contract_colmeia_map.md). |
 | Medium | Hub advertises profile 2.11.2 while SQL requests explicitly use 2.10. | This difference alone is not a bug. Keep the compatibility baseline until contract tests and target-agent smoke justify an upgrade; negotiate optional capabilities independently. |

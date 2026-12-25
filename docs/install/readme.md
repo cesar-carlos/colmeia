@@ -12,6 +12,12 @@ distribution are discontinued.
 | Build the Windows installer | [Installer tooling](../../installer/readme.md) |
 | Configure and validate Windows updates | [Automatic updates](auto_update_setup.md) |
 | Build, package, install and validate Web/PWA, offline data and Push | [Web guide](web_guide.md) |
+| Change the offline package, worker or notifications | [PWA implementation](pwa.md) |
+| Investigate a specific release or deployment | [Release history](release_history.md) · [Web history](web_history.md) |
+
+For code changes, follow [Windows update handling](../../lib/core/update/)
+and [tests](../../test/core/update/), [Android packaging](../../tool/build_android_release.py),
+or the [CI workflow](../../.github/workflows/flutter_ci.yml) and [tooling tests](../../tool/tests/).
 
 Windows and Android artifacts use the release workflow. Web hosting is a separate
 step; follow the Web guide for routing, HTTPS, and API origin requirements.

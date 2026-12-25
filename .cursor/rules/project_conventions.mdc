@@ -1,6 +1,6 @@
 ---
 description: Convencoes do Colmeia para formularios, strings, erros e monitoramento
-globs: ["lib/**/*.dart", "test/**/*.dart"]
+globs: ["lib/**/presentation/**", "lib/app/**", "lib/shared/widgets/**", "lib/shared/forms/**", "lib/shared/design_system/**", "lib/l10n/**", "l10n.yaml", "lib/core/errors/**", "lib/core/observability/**", "lib/core/logging/**", "lib/core/localization/**", "lib/core/formatters/**", "lib/**/*failure*.dart", "test/**/presentation/**", "test/shared/widgets/**"]
 ---
 
 # Colmeia - Convencoes

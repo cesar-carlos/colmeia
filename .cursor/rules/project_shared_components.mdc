@@ -1,6 +1,6 @@
 ---
 description: Criacao e evolucao de componentes compartilhados do Colmeia
-globs: ["lib/**/*.dart", "test/**/*.dart"]
+globs: ["lib/shared/widgets/**", "lib/shared/design_system/**", "lib/shared/forms/**", "lib/shared/charts/**", "lib/shared/maps/**", "lib/features/*/presentation/widgets/**", "test/shared/**", "test/features/*/presentation/widgets/**"]
 ---
 
 # Colmeia - Componentes Compartilhados

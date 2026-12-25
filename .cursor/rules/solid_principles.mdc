@@ -1,6 +1,6 @@
 ---
 description: Design de classes, interfaces, acoplamento e coesao
-globs: ["lib/**", "test/**", "tool/**"]
+globs: ["lib/**/*.dart", "test/**/*.dart", "tool/**/*.dart", "tool/**/*.py", "tool/**/*.mjs", "tool/**/*.ps1"]
 ---
 
 # Principios SOLID

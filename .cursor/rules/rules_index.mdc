@@ -1,88 +1,25 @@
 ---
-description: Indice das rules disponiveis neste repositorio
+description: Roteamento por tarefa para as regras do Colmeia
 globs: ["**/*"]
 alwaysApply: true
 ---
 
-# Indice de Rules
+# Índice de regras
 
-## Escopo
+Sempre aplique `global_guardrails.mdc`. Para convenções do Colmeia, parta de
+`project_specifics.mdc`. Use `docs/README.md` para localizar a implementação.
+Consulte só as seções pertinentes, mesmo quando os globs não forem aplicados.
 
-Este arquivo e o mapa de roteamento das rules do repositorio.
+| Tarefa | Arquivos em `.cursor/rules/` |
+| --- | --- |
+| Documentação, manutenção, reuso ou refatoração | `general_rules.mdc` |
+| Regras ou instruções de agentes | `rules_authoring.mdc` |
+| Camadas e dependências entre módulos | `clean_architecture.mdc` |
+| Responsabilidades, interfaces e acoplamento | `solid_principles.mdc` |
+| Dart, formatação e nulabilidade | `coding_style.mdc`, `null_safety.mdc` |
+| Composição, ciclo de vida ou desempenho de widgets | `flutter_widgets.mdc` |
+| Interação, acessibilidade ou layout responsivo | `ui_ux_design.mdc` |
+| Testes e critérios de aceite | `testing.mdc` e, em Dart/Flutter, `testing_dart_flutter.mdc` |
 
-Mantenha a politica detalhada no arquivo dono do assunto em vez de repeti-la
-aqui.
-
-## Rules Globais
-
-- **`global_guardrails.mdc`**: restricoes minimas globais de seguranca e fluxo
-  de trabalho
-- **`rules_authoring.mdc`**: como manter `.cursor/rules` e os entry points sem
-  duplicacao ou drift
-
-## Categorias de Rules
-
-### Rules Universais
-
-Use estas rules como orientacao agnostica de linguagem que pode ser reutilizada
-em outras stacks.
-
-- **`general_rules.mdc`**: comportamento transversal, politica de docs e
-  comentarios, reuso, duplicacao, valores magicos e estrategia de refatoracao
-- **`clean_architecture.mdc`**: fronteiras de camada e direcao de dependencias
-- **`solid_principles.mdc`**: orientacao de design baseada em SRP/OCP/LSP/ISP/DIP
-  e o criterio de baixo acoplamento e alta coesao
-- **`testing.mdc`**: estrategia universal de testes, isolamento, mocking e
-  cobertura de falhas
-
-### Rules de Dart e Flutter
-
-Use estas rules apenas quando o codebase for Dart/Flutter.
-
-- **`coding_style.mdc`**: sintaxe Dart, naming, imports, formatacao,
-  async/logging e tooling
-- **`null_safety.mdc`**: modelagem de nullability e padroes de acesso seguro
-- **`flutter_widgets.mdc`**: composicao de widgets, estado local de UI,
-  performance de build/rebuild, layout e sinais de refatoracao em Flutter
-- **`ui_ux_design.mdc`**: design system mobile, padroes de interacao,
-  acessibilidade e comportamento responsivo
-- **`testing_dart_flutter.mdc`**: codigo de teste Dart/Flutter, widget tests,
-  harnesses e preferencias de assertion
-
-### Rules Especificas do Projeto
-
-- **`project_specifics.mdc`**: ponto de entrada para convencoes especificas do
-  Colmeia e referencias cruzadas
-- **`project_product_scope.mdc`**: escopo do produto, limites do MVP e modulos
-  ativos e futuros
-- **`project_architecture.mdc`**: estrutura do repositorio, roteamento, estado
-  de apresentacao e injecao de dependencia
-- **`project_platform_dependencies.mdc`**: foco de plataforma, dependencias
-  preferenciais e dependencias fora de escopo
-- **`project_data_domain.mdc`**: REST, cache, auth, dashboards, relatorios e
-  value objects; aponta para `docs/plug_server_docs_index_for_colmeia.md`
-- **`project_agent_sql.mdc`**: payloads `sql.execute`, normalizacao de SQL,
-  testes do bridge e **obrigatoriedade de teste E2E para todo repositorio SQL**;
-  aponta para `docs/bridge_agent_sql_api_options.md`
-- **`project_shared_components.mdc`**: criacao, promocao, especializacao e
-  evolucao segura de componentes compartilhados de UI
-- **`project_conventions.mdc`**: formularios, strings, design system
-  especifico, erros, monitoramento e prioridades de teste do repositorio
-
-## Cross-cutting tasks
-
-- PWA product limits: `project_product_scope.mdc`; offline data and session
-  authorization: `project_data_domain.mdc`; service worker, Push and packaging:
-  `project_platform_dependencies.mdc`; acceptance evidence: `testing.mdc`.
-- REST/Socket query behavior: `project_data_domain.mdc`; RPC payloads and SQL
-  repository integration tests: `project_agent_sql.mdc`.
-- Agent entry points route to these owners. Read relevant rules even when a
-  tool does not automatically attach their globs.
-
-## Copia para Outros Projetos
-
-- Para projetos nao Dart, mantenha apenas as rules globais e universais
-- Para projetos Dart/Flutter, mantenha as rules globais, universais e de
-  Dart/Flutter
-- Substitua as `project_*` rules por versoes adequadas ao repositorio de
-  destino
+Ao mudar mais de uma área, combine as linhas aplicáveis. As referências
+no fim das regras permitem aprofundar um tema quando necessário.

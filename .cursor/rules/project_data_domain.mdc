@@ -1,6 +1,6 @@
 ---
 description: Estrategia de dados do Colmeia, modelagem de dominio, cache e auth
-globs: ["lib/**/*.dart"]
+globs: ["lib/features/*/data/**", "lib/features/*/domain/**", "lib/features/*/application/**", "lib/core/network/**", "lib/core/socket/**", "lib/core/cache/**", "lib/core/storage/**", "lib/core/security/**", "lib/core/value_objects/**", "lib/shared/domain/**", "lib/shared/data/**", "lib/app/authentication_gate.dart", "lib/features/auth/presentation/routes/**", "lib/features/*/presentation/controllers/**", "lib/core/di/injector_agent_queries*.dart"]
 ---
 
 # Colmeia - Dados e Dominio

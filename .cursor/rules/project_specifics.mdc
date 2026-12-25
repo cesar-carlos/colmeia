@@ -3,55 +3,19 @@ description: Ponto de entrada das convencoes especificas do Colmeia
 globs: ["lib/**/*.dart", "test/**", "pubspec.yaml", "web/**", "tool/**", ".github/workflows/**"]
 ---
 
-# Colmeia - Project Specifics
+# Colmeia por assunto
 
-## Escopo
+Selecione pelo que vai alterar. O [índice de implementação](../../docs/README.md)
+indica arquivos, testes e pendências de cada área.
 
-Este arquivo e o ponto de entrada para as convencoes especificas do repositorio.
+| Decisão | Regra do projeto |
+| --- | --- |
+| Módulos ativos, limites do produto ou escopo offline | `project_product_scope.mdc` |
+| Rotas, estado, casos de uso, GetIt ou ciclo de vida | `project_architecture.mdc` |
+| Plataformas, dependências, empacotamento, worker ou Push | `project_platform_dependencies.mdc` |
+| Sessão, permissões, domínio, cache, pacotes offline ou transporte REST/Socket | `project_data_domain.mdc` |
+| SQL, RPC, falhas de consulta ou E2E obrigatório por repositório SQL | `project_agent_sql.mdc` |
+| Reuso, promoção ou alteração de componente compartilhado | `project_shared_components.mdc` |
+| Formulários, textos, tema, erros, Sentry ou prioridades de teste | `project_conventions.mdc` |
 
-Mantenha a politica detalhada nos arquivos focados abaixo em vez de expandir
-este arquivo como um novo monolito.
-
-## Comece por aqui
-
-- `project_product_scope.mdc`: escopo do produto, limites do MVP, modulos
-  ativos e futuros
-- `project_architecture.mdc`: estrutura do repositorio, roteamento, estado de
-  apresentacao e injecao de dependencia
-- `project_platform_dependencies.mdc`: platforms, PWA delivery, preferred
-  dependencies and out-of-scope dependencies
-- `project_data_domain.mdc`: REST/Socket, offline packages, cache, authorization,
-  dashboards, reports and value objects
-- `project_agent_sql.mdc`: payloads `sql.execute`, normalizacao da SQL e testes
-  do bridge
-- `docs/plug_server_docs_index_for_colmeia.md` e
-  `docs/bridge_agent_sql_api_options.md`: resumos do hub Plug (repo irmao
-  plug_server), complementam `project_agent_sql.mdc` e `project_data_domain.mdc`
-- `project_shared_components.mdc`: criacao, promocao, especializacao e evolucao
-  segura de componentes compartilhados
-- `project_conventions.mdc`: formularios, strings, design system especifico,
-  erros, monitoramento e prioridades de teste
-
-## Regras genericas continuam aqui
-
-- `clean_architecture.mdc` para fronteiras arquiteturais
-- `solid_principles.mdc` para SRP e DIP
-- `coding_style.mdc` para estilo Dart
-- `flutter_widgets.mdc` e `ui_ux_design.mdc` para UI
-- `testing.mdc` e `testing_dart_flutter.mdc` para estrategia e mecanica de
-  testes
-
-## Coordenacao
-
-- Quando a decisao for sobre arquitetura do repo, leia
-  `project_architecture.mdc`
-- Quando a decisao for sobre escopo e modulos do produto, leia
-  `project_product_scope.mdc`
-- Quando a decisao for sobre pacotes ou plataforma, leia
-  `project_platform_dependencies.mdc`
-- Quando a decisao for sobre fluxo de dados e modelagem de dominio, leia
-  `project_data_domain.mdc`
-- Quando a decisao for sobre criacao ou evolucao de componentes compartilhados,
-  leia `project_shared_components.mdc`
-- Quando a decisao for sobre formularios, strings, erros, monitoramento ou
-  prioridades de teste, leia `project_conventions.mdc`
+Regras universais e de Dart/Flutter ficam em `rules_index.mdc`.

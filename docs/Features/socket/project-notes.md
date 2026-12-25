@@ -1,6 +1,8 @@
-# Colmeia — notas do projeto
+# Colmeia — historical project notes
 
-Caderno vivo para decisões, integrações e lembretes operacionais. As regras canônicas de código ficam em `.cursor/rules/` (ver `rules_index.mdc` e `project_specifics.mdc`).
+Use the [task index](../../README.md) for current implementation work and the
+[transport map](README.md) for Socket changes. These notes capture earlier
+decisions and proposals.
 
 ## Visão geral
 

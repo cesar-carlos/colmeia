@@ -1,6 +1,6 @@
 ---
 description: Design system, estados de UI, acessibilidade e responsividade multiplataforma
-globs: ["lib/**/*.dart"]
+globs: ["lib/**/widgets/**/*.dart", "lib/**/pages/**/*.dart", "lib/features/*/presentation/*.dart", "lib/features/*/presentation/auto_refresh/**", "lib/features/*/presentation/share/**", "lib/app/*.dart", "lib/app/shell/**", "lib/app/router/*_button.dart", "lib/core/layout/**", "lib/shared/presentation/**", "lib/shared/forms/**", "lib/shared/design_system/**", "test/**/widgets/**/*.dart", "test/**/pages/**/*.dart", "lib/app/theme/**", "lib/shared/charts/**", "lib/shared/maps/**", "test/app/*.dart", "test/app/theme/**", "test/app/router/*share_actions_test.dart", "test/shared/charts/**", "test/**/presentation/utils/*mixin_test.dart"]
 ---
 
 # UI/UX Design for Android, Windows and Web

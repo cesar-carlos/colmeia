@@ -35,16 +35,10 @@ Push and the remaining real-server/device acceptance checks.
 
 ## Documentation
 
-| Topic | Reference |
-| --- | --- |
-| Setup, installation, and releases | [Installation index](docs/install/readme.md) |
-| Web/PWA build, offline use and acceptance | [Web guide](docs/install/web_guide.md) |
-| Cache and persistence | [Cache index](docs/cache_repo/README.md) |
-| Hub integration and transport defaults | [Plug server index](docs/plug_server_docs_index_for_colmeia.md) |
-| Agent SQL contracts | [Bridge SQL options](docs/bridge_agent_sql_api_options.md) |
-| Charts and reports UI | [Charts design system](docs/Features/charts_design_system.md) |
-| Product analysis and design history | [Analysis index](docs/analysis/README.md) |
-| Contributor rules | [Rules index](.cursor/rules/rules_index.mdc) |
+Use the [task index](docs/README.md) to find the implementation, focused tests
+and open checks for one change. For a new environment, start with the
+[installation index](docs/install/readme.md). Contributor policy lives in the
+[rules index](.cursor/rules/rules_index.mdc).
 
 ## Development
 

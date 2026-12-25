@@ -1,6 +1,6 @@
 ---
 description: Composicao, lifecycle e desempenho de widgets Flutter
-globs: ["lib/**/*.dart", "test/**/*.dart"]
+globs: ["lib/**/widgets/**/*.dart", "lib/**/pages/**/*.dart", "lib/features/*/presentation/*.dart", "lib/features/*/presentation/auto_refresh/**", "lib/features/*/presentation/share/**", "lib/app/*.dart", "lib/app/shell/**", "lib/app/theme/**", "lib/app/router/*_button.dart", "lib/core/layout/**", "lib/shared/presentation/**", "lib/shared/forms/**", "lib/shared/design_system/**", "test/**/widgets/**/*.dart", "test/**/pages/**/*.dart", "lib/core/refresh/auto_refresh_state_mixin.dart", "test/app/*.dart", "test/app/theme/**", "test/app/router/*share_actions_test.dart", "test/shared/charts/**", "test/**/presentation/utils/*mixin_test.dart"]
 ---
 
 # Flutter Widgets

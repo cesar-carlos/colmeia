@@ -4,9 +4,7 @@ These documents preserve the original product research, architectural alternativ
 and incremental plans. Their implementation-status lists describe the time of
 writing; they are not the current feature inventory or platform contract.
 
-For current implementation guidance, start with the [project overview](../../README.md),
-[installation index](../install/readme.md), [cache architecture](../cache_repo/architecture.md),
-and [hub integration index](../plug_server_docs_index_for_colmeia.md).
+For current implementation guidance, use the [task index](../README.md).
 Coding policy belongs to the [rules index](../../.cursor/rules/rules_index.mdc).
 
 ## Historical documents

@@ -1,6 +1,6 @@
 ---
 description: Convencoes do Colmeia para payloads SQL do agente
-globs: ["lib/features/agent_queries/**/*.dart", "test/features/agent_queries/**/*.dart", "test/integration/e2e/**/*.dart"]
+globs: ["lib/features/agent_queries/data/**", "lib/features/agent_queries/domain/**", "lib/features/agent_queries/application/orchestration/**", "lib/features/agent_queries/presentation/**/*failure*.dart", "lib/core/socket/agent_sql*.dart", "lib/core/di/injector_agent_queries*.dart", "lib/core/di/injector_cashback.dart", "test/features/agent_queries/**", "test/integration/e2e/**", "test/core/socket/agent_sql*.dart"]
 ---
 
 # Colmeia - Agent SQL
@@ -144,5 +144,5 @@ final payloadSql = sql.replaceAll(RegExp(r'\s*\r?\n\s*'), ' ').trim();
 - Opcoes do bridge relevantes ao RPC (`multi_result`, `sql.executeBatch`, batch
   JSON-RPC, paginacao, `execution_mode`): `docs/bridge_agent_sql_api_options.md`
 - Mapa da documentacao do plug_server: `docs/plug_server_docs_index_for_colmeia.md`
-- Especificacao normativa do hub: `plug_server/docs/api_rest_bridge.md` (repo
+- Especificacao normativa do hub: `plug_server/docs/api/api_rest_bridge.md` (repo
   irmao); alinhamento agente/hub: `plug_server/docs/communication_sync_plug_agente.md`
