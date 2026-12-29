@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:colmeia/core/errors/app_result.dart';
+import 'package:colmeia/features/agent_queries/data/agent_sql_result_completeness.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
@@ -181,23 +182,15 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
       cancelScope: cancelScope ?? capture?.cancelScope,
     );
     final value = result.getOrNull();
-    if (capture != null &&
-        value != null &&
-        (value.items.length != request.commands.length ||
-            value.items.any(
-              (item) =>
-                  item.ok &&
-                  (item.rowCount != item.rows.length ||
-                      (request.options?.maxRows != null &&
-                          item.rows.length >= request.options!.maxRows!)),
-            ))) {
-      capture.incomplete = true;
-    }
-    if (capture != null &&
-        value != null &&
-        value.failedCommands == 0 &&
-        value.items.length == request.commands.length &&
-        value.items.every((i) => i.ok)) {
+    if (capture != null && value != null) {
+      if (!AgentSqlResultCompleteness.canCacheBatch(
+        value,
+        commandCount: request.commands.length,
+        maxRows: request.options?.maxRows,
+      )) {
+        capture.incomplete = true;
+        return result;
+      }
       capture.queries[key] = {
         'kind': 'batch',
         'items': value.items

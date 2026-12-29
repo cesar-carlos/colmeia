@@ -237,6 +237,82 @@ void main() {
     check(caching.batchCacheMisses).equals(1);
   });
 
+  group('only complete batches enter the transport cache', () {
+    const request = AgentSqlExecuteBatchRequest(
+      agentId: 'agent-1',
+      commands: [
+        AgentSqlExecuteBatchCommand(sql: 'SELECT 1', executionOrder: 0),
+        AgentSqlExecuteBatchCommand(sql: 'SELECT 2', executionOrder: 1),
+      ],
+    );
+    const first = AgentSqlBatchExecutionItem(
+      index: 0,
+      ok: true,
+      rows: [],
+      rowCount: 0,
+    );
+    const second = AgentSqlBatchExecutionItem(
+      index: 1,
+      ok: true,
+      rows: [],
+      rowCount: 0,
+    );
+    const failed = AgentSqlBatchExecutionItem(
+      index: 1,
+      ok: false,
+      rows: [],
+      rowCount: 0,
+      error: 'timeout',
+    );
+    const truncated = AgentSqlBatchExecutionItem(
+      index: 1,
+      ok: true,
+      rows: [],
+      rowCount: 1,
+    );
+    AgentSqlBatchExecutionResult batch(
+      List<AgentSqlBatchExecutionItem> items, {
+      int failures = 0,
+    }) => AgentSqlBatchExecutionResult(
+      items: items,
+      totalCommands: 2,
+      successfulCommands: 2 - failures,
+      failedCommands: failures,
+    );
+    final cases = {
+      'partial failure': batch([first, failed], failures: 1),
+      'unreported item failure': batch([first, failed]),
+      'inconsistent counters': batch([first, second], failures: 1),
+      'missing slot': batch([first]),
+      'duplicate slot': batch([first, first]),
+      'row count mismatch': batch([first, truncated]),
+    };
+    for (final entry in cases.entries) {
+      test('retries ${entry.key} and caches the recovery', () async {
+        final recovered = batch([second, first]);
+        final delegate = _SequenceAgentQueriesRepository()
+          ..enqueueBatch(Success(entry.value))
+          ..enqueueBatch(Success(recovered));
+        final caching = CachingAgentQueriesRepository(delegate: delegate);
+        expect(
+          (await caching.executeSqlBatch(request)).getOrThrow(),
+          same(entry.value),
+        );
+        expect(caching.cacheSize, 0);
+        expect(
+          (await caching.executeSqlBatch(request)).getOrThrow(),
+          same(recovered),
+        );
+        expect(
+          (await caching.executeSqlBatch(request)).getOrThrow(),
+          same(recovered),
+        );
+        expect(delegate.batchCallCount, 2);
+        expect(caching.batchCacheHits, 1);
+      });
+    }
+  });
+
   test('should not cache failed batch responses', () async {
     final delegate = _SequenceAgentQueriesRepository();
     final caching = CachingAgentQueriesRepository(delegate: delegate);

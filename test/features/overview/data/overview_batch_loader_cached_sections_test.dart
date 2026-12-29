@@ -27,10 +27,15 @@ import 'package:colmeia/features/agent_queries/domain/ports/agent_query_target_r
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
 import 'package:colmeia/features/client_agents/domain/entities/agent_connection_status.dart';
 import 'package:colmeia/features/overview/data/overview_batch_loader.dart';
+import 'package:colmeia/features/overview/data/overview_cached_facts_warmth_checker.dart';
+import 'package:colmeia/features/overview/domain/entities/overview_progressive_snapshot.dart';
+import 'package:colmeia/features/overview/domain/entities/overview_section_request.dart';
 import 'package:colmeia/shared/filters/dashboard_filter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart';
+
+import '../../agent_queries/data/facts/memory_agent_query_facts_store.dart';
 
 class _MockTargetResolver extends Mock implements AgentQueryTargetResolver {}
 
@@ -54,6 +59,7 @@ void main() {
   late _MockAgentQueriesRepository agentQueriesRepository;
   late _MockLoadDaily loadDaily;
   late _MockLoadMonthly loadMonthly;
+  late ResultDart<List<ResumoParcelasMensalRow>, AppFailure> monthlyResult;
   late _MockLoadWeekday loadWeekday;
   late _MockLoadLucratividade loadLucratividade;
 
@@ -149,6 +155,7 @@ void main() {
         <ResumoTotalDiarioVendasRow>[],
       ),
     );
+    monthlyResult = const Success([]);
     when(
       () => loadMonthly.call(
         userId: any(named: 'userId'),
@@ -165,11 +172,7 @@ void main() {
         cancelScope: any(named: 'cancelScope'),
         cachePolicy: any(named: 'cachePolicy'),
       ),
-    ).thenAnswer(
-      (_) async => const Success<List<ResumoParcelasMensalRow>, AppFailure>(
-        <ResumoParcelasMensalRow>[],
-      ),
-    );
+    ).thenAnswer((_) async => monthlyResult);
     when(
       () => loadWeekday.call(
         userId: any(named: 'userId'),
@@ -215,11 +218,14 @@ void main() {
     );
   });
 
-  OverviewBatchLoader loaderWithCachedSections() {
+  OverviewBatchLoader loaderWithCachedSections({
+    OverviewCachedFactsWarmthChecker? warmthChecker,
+  }) {
     return OverviewBatchLoader(
       targetResolver: targetResolver,
       planBuilder: const AgentQueryPlanBuilder(),
       agentQueriesRepository: agentQueriesRepository,
+      factsWarmthChecker: warmthChecker,
       loadDaily: loadDaily,
       loadMonthly: loadMonthly,
       loadWeekday: loadWeekday,
@@ -227,8 +233,9 @@ void main() {
     );
   }
 
-  Future<void> runDefaultLoad({
+  Future<OverviewBatchTargetResult> runDefaultLoad({
     required OverviewBatchLoader loader,
+    OverviewSectionRequest sectionRequest = OverviewSectionRequest.full,
     bool mergeSqlBatchesPerTarget = false,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
     DashboardFilter filter = const DashboardFilter(),
@@ -244,22 +251,227 @@ void main() {
       dataVendaFim: periodEnd,
     );
 
-    await loader.load(
-      userId: 'user-1',
-      filter: filter,
-      periodStart: periodStart,
-      periodEnd: periodEnd,
-      mensalFilter: mensalFilter,
-      weekdayFilter: ResumoParcelasDiaSemanaFilter(
-        dataVendaInicio: periodStart,
-        dataVendaFim: periodEnd,
-      ),
-      dailyTotalFilter: dailyFilter,
-      executionStrategy: AgentQueryExecutionStrategy.mergeAll,
-      cachePolicy: cachePolicy,
-      mergeSqlBatchesPerTarget: mergeSqlBatchesPerTarget,
-    );
+    final result = await loader
+        .loadProgressively(
+          sectionRequest: sectionRequest,
+          userId: 'user-1',
+          filter: filter,
+          periodStart: periodStart,
+          periodEnd: periodEnd,
+          mensalFilter: mensalFilter,
+          weekdayFilter: ResumoParcelasDiaSemanaFilter(
+            dataVendaInicio: periodStart,
+            dataVendaFim: periodEnd,
+          ),
+          dailyTotalFilter: dailyFilter,
+          executionStrategy: AgentQueryExecutionStrategy.mergeAll,
+          cachePolicy: cachePolicy,
+          mergeSqlBatchesPerTarget: mergeSqlBatchesPerTarget,
+        )
+        .last;
+    return result.getOrThrow().targetResults.single;
   }
+
+  test('a cold Home keeps its requested main and monthly commands', () async {
+    final loader = loaderWithCachedSections(
+      warmthChecker: OverviewCachedFactsWarmthChecker(
+        factsStore: memoryAgentQueryFactsStore(),
+        clock: () => DateTime(2026, 5),
+      ),
+    );
+    when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+      (_) async => Success(
+        _batchResult(
+          commandCount: 2,
+          rowsByIndex: {
+            0: [_userRankingRow()],
+            1: [
+              {
+                'CodEmpresa': 1,
+                'CodFilial': 1,
+                'Ano': 2026,
+                'Mes': 4,
+                'QtdVendas': 3,
+                'ValorParcela': 90.0,
+              },
+            ],
+          },
+        ),
+      ),
+    );
+    final result = await runDefaultLoad(
+      loader: loader,
+      sectionRequest: OverviewSectionRequest.home,
+    );
+    expect(result.hasAnyFailure, isFalse);
+    expect(result.userRankingRows.single.qtdVendas, 3);
+    expect(result.monthlyRows.single.qtdVendas, 3);
+    final request =
+        verify(() => agentQueriesRepository.executeSqlBatch(captureAny()))
+                .captured
+                .single
+            as AgentSqlExecuteBatchRequest;
+    expect(request.commands.length, 2);
+    expect(request.commands.last.sql, ResumoParcelasMensalSql.query());
+    verifyZeroInteractions(loadMonthly);
+  });
+
+  test('a failed scheduled daily request reports only its own error', () async {
+    const failure = NetworkFailure(message: 'unavailable');
+    when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+      (_) async => const Failure(failure),
+    );
+    final result = await runDefaultLoad(
+      loader: loaderWithCachedSections(),
+      cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+      mergeSqlBatchesPerTarget: true,
+      sectionRequest: OverviewSectionRequest.forChartSection(
+        OverviewProgressiveSection.dailySales,
+      ),
+    );
+    expect(result.dailyFailure, same(failure));
+    expect(result.mainFailure, isNull);
+    expect(result.userRankingFailure, isNull);
+    expect(result.monthlyFailure, isNull);
+    expect(result.weekdayFailure, isNull);
+    expect(result.weekdayUserFailure, isNull);
+    expect(result.lucratividadeFailure, isNull);
+  });
+
+  test('a scheduled daily chart maps slot zero only as daily sales', () async {
+    when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+      (_) async => Success(
+        _batchResult(
+          commandCount: 1,
+          rowsByIndex: {
+            0: [
+              {
+                'CodEmpresa': 1,
+                'CodFilial': 1,
+                'DataVenda': '2026-04-03',
+                'QtdVendas': 2,
+                'ValorTotalDiarioVenda': 120.0,
+              },
+            ],
+          },
+        ),
+      ),
+    );
+    final result = await runDefaultLoad(
+      loader: loaderWithCachedSections(),
+      cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+      mergeSqlBatchesPerTarget: true,
+      sectionRequest: OverviewSectionRequest.forChartSection(
+        OverviewProgressiveSection.dailySales,
+      ),
+    );
+    expect(result.hasAnyFailure, isFalse);
+    expect(result.mainRows, isEmpty);
+    expect(result.userRankingRows, isEmpty);
+    expect(result.dailyRows.single.qtdVendas, 2);
+    final request =
+        verify(() => agentQueriesRepository.executeSqlBatch(captureAny()))
+                .captured
+                .single
+            as AgentSqlExecuteBatchRequest;
+    expect(request.commands.single.sql, ResumoTotalDiarioVendasSql.query);
+    expect(request.skipTransportCache, isTrue);
+  });
+
+  for (final section in [
+    OverviewProgressiveSection.userRanking,
+    OverviewProgressiveSection.paymentMix,
+  ]) {
+    test('individual ${section.name} uses a single main command', () async {
+      final payment = section == OverviewProgressiveSection.paymentMix;
+      when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+        (_) async => Success(
+          _batchResult(
+            commandCount: 1,
+            rowsByIndex: {
+              0: [if (payment) _mainRow() else _userRankingRow()],
+            },
+          ),
+        ),
+      );
+      final result = await runDefaultLoad(
+        loader: loaderWithCachedSections(),
+        cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+        mergeSqlBatchesPerTarget: true,
+        sectionRequest: OverviewSectionRequest.forChartSection(section),
+      );
+      expect(result.hasAnyFailure, isFalse);
+      expect(result.mainRows.length, payment ? 1 : 0);
+      expect(result.userRankingRows.length, payment ? 0 : 1);
+      final request =
+          verify(() => agentQueriesRepository.executeSqlBatch(captureAny()))
+                  .captured
+                  .single
+              as AgentSqlExecuteBatchRequest;
+      expect(request.commands.single.executionOrder, 0);
+    });
+  }
+
+  for (final merged in [false, true]) {
+    test('cached monthly chart skips SQL entirely (merged: $merged)', () async {
+      monthlyResult = const Success([
+        ResumoParcelasMensalRow(
+          codEmpresa: 1,
+          codFilial: 1,
+          ano: 2026,
+          mes: 4,
+          anoMes: '2026/04',
+          qtdVendas: 8,
+          valorParcela: 320,
+        ),
+      ]);
+      final result = await runDefaultLoad(
+        loader: loaderWithCachedSections(),
+        mergeSqlBatchesPerTarget: merged,
+        sectionRequest: OverviewSectionRequest.forChartSection(
+          OverviewProgressiveSection.monthlyParcels,
+        ),
+      );
+      expect(result.monthlyRows.single.qtdVendas, 8);
+      expect(result.hasAnyFailure, isFalse);
+      verifyNever(() => agentQueriesRepository.executeSqlBatch(any()));
+      verifyZeroInteractions(loadDaily);
+      verifyZeroInteractions(loadWeekday);
+      verifyZeroInteractions(loadLucratividade);
+    });
+  }
+
+  test(
+    'warm Home keeps the main result and reports only the real cached failure',
+    () async {
+      const failure = UnknownFailure(message: 'monthly failed');
+      monthlyResult = const Failure(failure);
+      when(() => agentQueriesRepository.executeSqlBatch(any()))
+          .thenAnswer((call) async {
+            final request =
+                call.positionalArguments.single as AgentSqlExecuteBatchRequest;
+            if (request.commands.isEmpty) {
+              return const Failure(ValidationFailure(message: 'empty batch'));
+            }
+            return Success(
+              _batchResult(
+                commandCount: 1,
+                rowsByIndex: {
+                  0: [_userRankingRow()],
+                },
+              ),
+            );
+          });
+      final result = await runDefaultLoad(
+        loader: loaderWithCachedSections(),
+        sectionRequest: OverviewSectionRequest.home,
+      );
+      expect(result.userRankingRows.single.qtdVendas, 3);
+      expect(result.monthlyFailure, same(failure));
+      expect(result.weekdayUserFailure, isNull);
+      verify(() => agentQueriesRepository.executeSqlBatch(any())).called(1);
+    },
+  );
 
   test(
     'section batch includes daily and monthly SQL without cached use cases',

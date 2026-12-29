@@ -15,6 +15,8 @@ import 'package:colmeia/features/agent_queries/domain/entities/resumo_produto_ve
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_row.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
+import 'package:colmeia/features/overview/domain/entities/overview_progressive_snapshot.dart';
+import 'package:colmeia/features/overview/domain/entities/overview_section_request.dart';
 
 final class OverviewCachedSections {
   const OverviewCachedSections({
@@ -77,6 +79,7 @@ final class OverviewCachedSectionLoader {
     required ResumoTotalDiarioVendasFilter dailyTotalFilter,
     required int planBridgeTimeoutMs,
     required Set<String>? hubPresenceOnlineAgentIdsSnapshot,
+    OverviewSectionRequest sectionRequest = OverviewSectionRequest.full,
     AgentQueriesCancelScope? cancelScope,
   }) async {
     if (!isConfiguredFor(cachePolicy)) {
@@ -86,10 +89,25 @@ final class OverviewCachedSectionLoader {
       return null;
     }
 
-    final loadDaily = _loadDaily;
-    final loadMonthly = _loadMonthly;
-    final loadWeekday = _loadWeekday;
-    final loadLucratividade = _loadLucratividade;
+    final sections = sectionRequest.sectionBatchSections;
+    final loadDaily =
+        usesDailyMonthly &&
+            sections.contains(OverviewProgressiveSection.dailySales)
+        ? _loadDaily
+        : null;
+    final loadMonthly =
+        usesDailyMonthly &&
+            sections.contains(OverviewProgressiveSection.monthlyParcels)
+        ? _loadMonthly
+        : null;
+    final loadWeekday =
+        sections.contains(OverviewProgressiveSection.weekdaySales)
+        ? _loadWeekday
+        : null;
+    final loadLucratividade =
+        sections.contains(OverviewProgressiveSection.lucratividadePeriod)
+        ? _loadLucratividade
+        : null;
     if (loadDaily == null &&
         loadMonthly == null &&
         loadWeekday == null &&

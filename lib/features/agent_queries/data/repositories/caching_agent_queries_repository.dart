@@ -1,6 +1,7 @@
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
+import 'package:colmeia/features/agent_queries/data/agent_sql_result_completeness.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
@@ -178,9 +179,15 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
       return const Failure(OperationCancelledFailure());
     }
 
+    final batch = result.getOrNull();
     if (generation == _generation &&
-        result.isSuccess() &&
-        !request.skipTransportCache) {
+        !request.skipTransportCache &&
+        batch != null &&
+        AgentSqlResultCompleteness.canCacheBatch(
+          batch,
+          commandCount: request.commands.length,
+          maxRows: request.options?.maxRows,
+        )) {
       _batchCache[key] = _BatchCacheEntry(
         result: result,
         cachedAt: DateTime.now(),

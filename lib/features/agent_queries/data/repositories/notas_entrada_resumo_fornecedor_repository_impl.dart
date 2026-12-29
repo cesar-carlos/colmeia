@@ -1,6 +1,5 @@
 import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_result.dart';
-import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_sql_row_map_reader.dart';
 import 'package:colmeia/features/agent_queries/data/models/nota_entrada_resumo_fornecedor_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/notas_entrada_sql_page_totals.dart';
@@ -66,6 +65,7 @@ class NotasEntradaResumoFornecedorRepositoryImpl
       _minSqlTimeoutMs,
       _defaultSqlTimeoutMs,
     );
+    final maxRows = NotasEntradaSqlPageTotals.transportMaxRows(filter.pageSize);
     final request = AgentSqlExecuteRequest(
       agentId: agentId,
       requestingUserId: userId,
@@ -81,7 +81,7 @@ class NotasEntradaResumoFornecedorRepositoryImpl
       namedParams: NotasEntradaSqlParams.namedParamsFor(filter),
       executeOptions: AgentSqlExecuteOptions(
         executionMode: AgentSqlExecutionMode.preserve,
-        maxRows: filter.pageSize,
+        maxRows: maxRows,
         sqlTimeoutMs: effectiveSqlMs,
         preferDbStreaming: false,
       ),
@@ -101,37 +101,20 @@ class NotasEntradaResumoFornecedorRepositoryImpl
       operation: _operation,
       agentId: trimmedAgentId,
       unexpectedRowsLogMessage: 'Unexpected row shape for $_operation',
-      mapExecution: (executionResult) => _mapPagedExecution(
-        executionResult,
-        agentId: trimmedAgentId,
-        sqlMaxRowsCap: filter.pageSize,
-      ),
+      maxRows: maxRows,
+      mapExecution: _mapPagedExecution,
       cancelScope: cancelScope,
     );
   }
 
   NotasEntradaResumoFornecedorPageResult _mapPagedExecution(
-    AgentSqlExecutionResult executionResult, {
-    required String agentId,
-    required int sqlMaxRowsCap,
-  }) {
+    AgentSqlExecutionResult executionResult,
+  ) {
     if (executionResult.rows.isEmpty) {
       return const NotasEntradaResumoFornecedorPageResult(
         items: <NotaEntradaResumoFornecedorRow>[],
         totalCount: NotasEntradaSqlPageTotals.emptyCount,
         totalValorCompra: NotasEntradaSqlPageTotals.emptyValorCompra,
-      );
-    }
-
-    if (executionResult.rows.length >= sqlMaxRowsCap) {
-      AppLogger.warning(
-        'Agent row count reached max_rows cap (possible truncation)',
-        context: <String, Object?>{
-          'operation': _operation,
-          'agentId': agentId,
-          'rowCount': executionResult.rows.length,
-          'sqlMaxRowsCap': sqlMaxRowsCap,
-        },
       );
     }
 

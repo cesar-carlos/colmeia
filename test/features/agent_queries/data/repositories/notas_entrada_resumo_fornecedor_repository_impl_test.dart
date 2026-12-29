@@ -31,6 +31,25 @@ void main() {
     );
   });
 
+  test('rejects more rows than the numbered SQL page allows', () async {
+    when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
+      (_) async => Success(
+        AgentSqlExecutionResult(
+          rows: [
+            for (final i in [1, 2]) _row(codFornecedor: i, totalCount: 2),
+          ],
+          rowCount: 2,
+        ),
+      ),
+    );
+    final result = await repository.loadPage(
+      userId: 'user-1',
+      agentId: 'agent-1',
+      filter: NotasEntradaFilter(pageSize: 1),
+    );
+    expect(result.exceptionOrNull(), isA<UnknownFailure>());
+  });
+
   test(
     'returns validation failure without executing an invalid scope',
     () async {
@@ -90,7 +109,7 @@ void main() {
       ResumoVendasDiariasSuggestionSqlParams.matchAllLikePattern,
     );
     check(captured.namedParams.containsKey('codFornecedor')).isFalse();
-    check(captured.executeOptions?.maxRows).equals(25);
+    check(captured.executeOptions?.maxRows).equals(26);
     check(captured.useRelay).isTrue();
     check(captured.relayMode).equals(AgentSqlRelayMode.unary);
     check(captured.skipTransportCache).isTrue();

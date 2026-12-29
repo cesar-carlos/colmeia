@@ -30,6 +30,7 @@ import 'package:colmeia/features/overview/data/overview_batch_load_config.dart';
 import 'package:colmeia/features/overview/data/overview_batch_load_result.dart';
 import 'package:colmeia/features/overview/data/overview_cached_section_loader.dart';
 import 'package:colmeia/features/overview/data/overview_sql_batch_item_rows_mapper.dart';
+import 'package:colmeia/features/overview/domain/entities/overview_section_request.dart';
 
 /// Executes and maps the overview section SQL batch for a single agent target,
 /// including cached-section merge and fact persistence.
@@ -56,20 +57,12 @@ final class OverviewSectionBatchRunner {
   final int _maxRows;
   final AgentQueryTransportPolicy _transportPolicy;
 
-  bool get _usesCachedDailyMonthlySections =>
-      _cachedSectionLoader?.usesDailyMonthly ?? false;
-
-  bool get _usesCachedWeekdaySection =>
-      _cachedSectionLoader?.usesWeekday ?? false;
-
-  bool get _usesCachedLucratividadeSection =>
-      _cachedSectionLoader?.usesLucratividade ?? false;
-
   Future<OverviewBatchTargetResult> loadForTarget({
     required String userId,
     required AgentQueryTarget target,
     required int planBridgeTimeoutMs,
     required OverviewSectionBatchCommands batch,
+    required OverviewSectionRequest sectionRequest,
     required ResumoParcelasMensalFilter mensalFilter,
     required ResumoParcelasDiaSemanaFilter weekdayFilter,
     required ResumoTotalDiarioVendasFilter dailyTotalFilter,
@@ -79,16 +72,17 @@ final class OverviewSectionBatchRunner {
     Set<String>? factsPersistedAgentIds,
   }) async {
     final started = DateTime.now();
-    final batchOutcome = await _executeSqlBatch(
+    final batchOutcome = await executeSqlBatch(
       userId: userId,
       target: target,
       planBridgeTimeoutMs: planBridgeTimeoutMs,
-      batch: batch,
+      commands: batch.commands,
       hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
       cancelScope: cancelScope,
       cachePolicy: cachePolicy,
     );
     final cachedSections = await _cachedSectionLoader?.load(
+      sectionRequest: sectionRequest,
       cachePolicy: cachePolicy,
       userId: userId,
       target: target,
@@ -102,6 +96,7 @@ final class OverviewSectionBatchRunner {
     final elapsedMs = DateTime.now().difference(started).inMilliseconds;
     if (batchOutcome.failure != null) {
       return targetResultWithSectionFailures(
+        indexes: batch.indexes,
         target: target,
         elapsedMs: elapsedMs,
         failure: batchOutcome.failure!,
@@ -110,6 +105,7 @@ final class OverviewSectionBatchRunner {
     }
 
     final mapped = mergeCachedSections(
+      indexes: batch.indexes,
       base: mapExecution(
         target: target,
         elapsedMs: elapsedMs,
@@ -166,6 +162,7 @@ final class OverviewSectionBatchRunner {
   }
 
   OverviewBatchTargetResult mergeCachedSections({
+    required OverviewSectionBatchCommandIndexes indexes,
     required OverviewBatchTargetResult base,
     required OverviewCachedSections? cached,
   }) {
@@ -177,11 +174,17 @@ final class OverviewSectionBatchRunner {
       elapsedMs: base.elapsedMs,
       mainRows: base.mainRows,
       userRankingRows: base.userRankingRows,
-      monthlyRows: cached.monthlyRows,
-      weekdayRows: cached.weekdayRows,
-      dailyRows: cached.dailyRows,
+      monthlyRows: indexes.monthly == null
+          ? cached.monthlyRows
+          : base.monthlyRows,
+      weekdayRows: indexes.weekday == null
+          ? cached.weekdayRows
+          : base.weekdayRows,
+      dailyRows: indexes.daily == null ? cached.dailyRows : base.dailyRows,
       weekdayUserRows: base.weekdayUserRows,
-      lucratividadeRows: cached.lucratividadeRows,
+      lucratividadeRows: indexes.lucratividade == null
+          ? cached.lucratividadeRows
+          : base.lucratividadeRows,
       mainFailure: base.mainFailure,
       userRankingFailure: base.userRankingFailure,
       monthlyFailure: cached.monthlyFailure ?? base.monthlyFailure,
@@ -194,6 +197,7 @@ final class OverviewSectionBatchRunner {
   }
 
   OverviewBatchTargetResult targetResultWithSectionFailures({
+    required OverviewSectionBatchCommandIndexes indexes,
     required AgentQueryTarget target,
     required int elapsedMs,
     required AppFailure failure,
@@ -211,17 +215,15 @@ final class OverviewSectionBatchRunner {
           cached?.lucratividadeRows ??
           const <ResumoProdutoVendaLucratividadeRow>[],
       mainFailure: mainFailure,
-      monthlyFailure: _usesCachedDailyMonthlySections
+      monthlyFailure: indexes.monthly == null
           ? cached?.monthlyFailure
           : failure,
-      weekdayFailure: _usesCachedWeekdaySection
+      weekdayFailure: indexes.weekday == null
           ? cached?.weekdayFailure
           : failure,
-      dailyFailure: _usesCachedDailyMonthlySections
-          ? cached?.dailyFailure
-          : failure,
-      weekdayUserFailure: failure,
-      lucratividadeFailure: _usesCachedLucratividadeSection
+      dailyFailure: indexes.daily == null ? cached?.dailyFailure : failure,
+      weekdayUserFailure: indexes.weekdayUser == null ? null : failure,
+      lucratividadeFailure: indexes.lucratividade == null
           ? cached?.lucratividadeFailure
           : failure,
     );
@@ -296,15 +298,27 @@ final class OverviewSectionBatchRunner {
   }
 
   Future<({AgentSqlBatchExecutionResult? execution, AppFailure? failure})>
-  _executeSqlBatch({
+  executeSqlBatch({
     required String userId,
     required AgentQueryTarget target,
     required int planBridgeTimeoutMs,
-    required OverviewSectionBatchCommands batch,
+    required List<AgentSqlExecuteBatchCommand> commands,
     required Set<String>? hubPresenceOnlineAgentIdsSnapshot,
     AgentQueriesCancelScope? cancelScope,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
   }) async {
+    // All requested sections may be served by the facts cache.
+    if (commands.isEmpty) {
+      return (
+        execution: const AgentSqlBatchExecutionResult(
+          totalCommands: 0,
+          successfulCommands: 0,
+          failedCommands: 0,
+          items: [],
+        ),
+        failure: null,
+      );
+    }
     final batchRequest = _transportPolicy.applyBatch(
       AgentSqlExecuteBatchRequest(
         agentId: target.agentId,
@@ -312,7 +326,7 @@ final class OverviewSectionBatchRunner {
         hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
         hubConnectedFromApprovedCatalogRow:
             target.hubConnectedFromApprovedCatalogRow,
-        commands: batch.commands,
+        commands: commands,
         clientToken: target.clientToken,
         bridgeTimeoutMs: planBridgeTimeoutMs,
         options: AgentSqlReadOnlyBatchOptions.dashboard(

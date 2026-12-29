@@ -6,7 +6,6 @@ import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_
 import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_parcelas_mensal_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_produto_venda_lucratividade_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_total_diario_vendas_use_case.dart';
-import 'package:colmeia/features/agent_queries/data/agent_sql_read_only_batch_options.dart';
 import 'package:colmeia/features/agent_queries/data/orchestration/agent_query_transport_policy.dart';
 import 'package:colmeia/features/agent_queries/data/orchestration/agent_sql_batch_target_wave_runner.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execution_participant.dart';
@@ -14,11 +13,9 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execu
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execution_strategy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
-import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy_extensions.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_plan.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target_resolution.dart';
-import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcela_forma_pagamento_row_v2.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_dia_semana_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_mensal_filter.dart';
@@ -54,9 +51,7 @@ class OverviewBatchLoader {
     int maxParallelReadOnlyBatchItems = 4,
     int? targetWaveConcurrency,
     AgentQueryTransportPolicy? transportPolicy,
-  }) : _agentQueriesRepository = agentQueriesRepository,
-       _maxParallelReadOnlyBatchItems = maxParallelReadOnlyBatchItems,
-       _cachedSectionLoader = OverviewCachedSectionLoader(
+  }) : _cachedSectionLoader = OverviewCachedSectionLoader(
          loadDaily: loadDaily,
          loadMonthly: loadMonthly,
          loadWeekday: loadWeekday,
@@ -64,13 +59,12 @@ class OverviewBatchLoader {
        ),
        _targetWaveConcurrency =
            targetWaveConcurrency ??
-           AppEnvironment.overviewTargetWaveConcurrency,
-       _transportPolicy =
-           transportPolicy ??
-           AgentQueryTransportPolicy(
-             mode: AppEnvironment.agentQueryTransportPolicyMode,
-           ) {
-    final resolvedTransportPolicy = _transportPolicy;
+           AppEnvironment.overviewTargetWaveConcurrency {
+    final resolvedTransportPolicy =
+        transportPolicy ??
+        AgentQueryTransportPolicy(
+          mode: AppEnvironment.agentQueryTransportPolicyMode,
+        );
     _mainBatchRunner = OverviewMainBatchRunner(
       agentQueriesRepository: agentQueriesRepository,
       maxParallelReadOnlyBatchItems: maxParallelReadOnlyBatchItems,
@@ -87,12 +81,9 @@ class OverviewBatchLoader {
 
   final AgentQueryTargetResolver _targetResolver;
   final AgentQueryPlanBuilder _planBuilder;
-  final AgentQueriesRepository _agentQueriesRepository;
-  final int _maxParallelReadOnlyBatchItems;
   final OverviewCachedSectionLoader _cachedSectionLoader;
   final OverviewCachedFactsWarmthChecker? _factsWarmthChecker;
   final int _targetWaveConcurrency;
-  final AgentQueryTransportPolicy _transportPolicy;
   late final OverviewMainBatchRunner _mainBatchRunner;
   late final OverviewSectionBatchRunner _sectionBatchRunner;
 
@@ -233,6 +224,7 @@ class OverviewBatchLoader {
         weekdayFilter: weekdayFilter,
         dailyTotalFilter: dailyTotalFilter,
         skipCachedSectionUseCases: true,
+        sectionRequest: sectionRequest,
         cancelScope: cancelScope,
         cachePolicy: cachePolicy,
         factsPersistedAgentIds: factsPersistedAgentIds,
@@ -335,6 +327,7 @@ class OverviewBatchLoader {
           target: target,
           planBridgeTimeoutMs: plan.bridgeTimeoutMs,
           batch: sectionBatch,
+          sectionRequest: sectionRequest,
           mensalFilter: mensalFilter,
           weekdayFilter: weekdayFilter,
           dailyTotalFilter: dailyTotalFilter,
@@ -440,6 +433,7 @@ class OverviewBatchLoader {
         target: target,
         planBridgeTimeoutMs: plan.bridgeTimeoutMs,
         batch: sectionBatch,
+        sectionRequest: sectionRequest,
         mensalFilter: mensalFilter,
         weekdayFilter: weekdayFilter,
         dailyTotalFilter: dailyTotalFilter,
@@ -523,13 +517,13 @@ class OverviewBatchLoader {
     required ResumoParcelasMensalFilter mensalFilter,
     required ResumoParcelasDiaSemanaFilter weekdayFilter,
     required ResumoTotalDiarioVendasFilter dailyTotalFilter,
+    required OverviewSectionRequest sectionRequest,
     OverviewCachedSectionSqlOmission omitCachedSectionsFromSqlBatch =
         const OverviewCachedSectionSqlOmission(),
     bool skipCachedSectionUseCases = false,
     AgentQueriesCancelScope? cancelScope,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
     Set<String>? factsPersistedAgentIds,
-    OverviewSectionRequest sectionRequest = OverviewSectionRequest.full,
   }) async* {
     final batch = _commandBuilder.buildCommands(
       periodStart: periodStart,
@@ -538,10 +532,10 @@ class OverviewBatchLoader {
       weekdayFilter: weekdayFilter,
       dailyTotalFilter: dailyTotalFilter,
       omitCachedSectionsFromSqlBatch: omitCachedSectionsFromSqlBatch,
-      includedSectionBatchSections: sectionRequest.sectionBatchSections.isEmpty
-          ? null
-          : sectionRequest.sectionBatchSections,
+      includedSectionBatchSections: sectionRequest.sectionBatchSections,
       includeMainBatch: sectionRequest.runMainBatch,
+      includePaymentResumo: sectionRequest.mainBatchIncludePaymentResumo,
+      includeUserRanking: sectionRequest.mainBatchIncludeUserRanking,
     );
     final started = DateTime.now();
     final targets = plan.plannedTargets.toList();
@@ -553,6 +547,7 @@ class OverviewBatchLoader {
         target: target,
         planBridgeTimeoutMs: plan.bridgeTimeoutMs,
         batch: batch,
+        sectionRequest: sectionRequest,
         mensalFilter: mensalFilter,
         weekdayFilter: weekdayFilter,
         dailyTotalFilter: dailyTotalFilter,
@@ -591,6 +586,7 @@ class OverviewBatchLoader {
     required AgentQueryTarget target,
     required int planBridgeTimeoutMs,
     required OverviewBatchCommands batch,
+    required OverviewSectionRequest sectionRequest,
     required ResumoParcelasMensalFilter mensalFilter,
     required ResumoParcelasDiaSemanaFilter weekdayFilter,
     required ResumoTotalDiarioVendasFilter dailyTotalFilter,
@@ -601,34 +597,21 @@ class OverviewBatchLoader {
     Set<String>? factsPersistedAgentIds,
   }) async {
     final started = DateTime.now();
-    final batchRequest = _transportPolicy.applyBatch(
-      AgentSqlExecuteBatchRequest(
-        agentId: target.agentId,
-        requestingUserId: userId,
-        hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
-        hubConnectedFromApprovedCatalogRow:
-            target.hubConnectedFromApprovedCatalogRow,
-        commands: batch.commands,
-        clientToken: target.clientToken,
-        bridgeTimeoutMs: planBridgeTimeoutMs,
-        options: AgentSqlReadOnlyBatchOptions.dashboard(
-          sqlTimeoutMs: overviewBatchSqlTimeoutMs,
-          maxRows: overviewBatchMaxRows,
-          maxParallelReadOnlyBatchItems: _maxParallelReadOnlyBatchItems,
-        ),
-        skipTransportCache: cachePolicy.bypassTransportCache,
-      ),
-      dashboardBatch: true,
-    );
-    final result = await _agentQueriesRepository.executeSqlBatch(
-      batchRequest,
+    final outcome = await _sectionBatchRunner.executeSqlBatch(
+      userId: userId,
+      target: target,
+      planBridgeTimeoutMs: planBridgeTimeoutMs,
+      commands: batch.commands,
+      hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
       cancelScope: cancelScope,
+      cachePolicy: cachePolicy,
     );
     final elapsedMs = DateTime.now().difference(started).inMilliseconds;
-    final execution = result.getOrNull();
+    final execution = outcome.execution;
     OverviewCachedSections? cachedSections;
     if (!skipCachedSectionUseCases) {
       cachedSections = await _cachedSectionLoader.load(
+        sectionRequest: sectionRequest,
         cachePolicy: cachePolicy,
         userId: userId,
         target: target,
@@ -644,9 +627,10 @@ class OverviewBatchLoader {
       return _sectionBatchRunner.targetResultWithSectionFailures(
         target: target,
         elapsedMs: elapsedMs,
-        failure: result.exceptionOrNull()!,
+        indexes: batch.indexes,
+        failure: outcome.failure!,
         cachedSections: cachedSections,
-        mainFailure: result.exceptionOrNull(),
+        mainFailure: sectionRequest.runMainBatch ? outcome.failure : null,
       );
     }
 
@@ -663,15 +647,10 @@ class OverviewBatchLoader {
       target: target,
       elapsedMs: elapsedMs,
       execution: execution,
-      indexes: OverviewSectionBatchCommandIndexes(
-        monthly: batch.indexes.monthly,
-        weekday: batch.indexes.weekday,
-        daily: batch.indexes.daily,
-        weekdayUser: batch.indexes.weekdayUser,
-        lucratividade: batch.indexes.lucratividade,
-      ),
+      indexes: batch.indexes,
     );
     final merged = _sectionBatchRunner.mergeCachedSections(
+      indexes: batch.indexes,
       base: OverviewBatchTargetResult(
         target: target,
         elapsedMs: elapsedMs,

@@ -27,24 +27,20 @@ final class OverviewCachedSectionSqlOmission {
   final bool lucratividade;
 }
 
-final class OverviewBatchCommandIndexes {
+final class OverviewBatchCommandIndexes
+    extends OverviewSectionBatchCommandIndexes {
   const OverviewBatchCommandIndexes({
     required this.main,
     required this.userRanking,
-    required this.monthly,
-    required this.weekday,
-    required this.daily,
-    required this.lucratividade,
-    this.weekdayUser,
+    required super.monthly,
+    required super.weekday,
+    required super.daily,
+    required super.lucratividade,
+    super.weekdayUser,
   });
 
-  final int main;
-  final int userRanking;
-  final int? monthly;
-  final int? weekday;
-  final int? daily;
-  final int? lucratividade;
-  final int? weekdayUser;
+  final int? main;
+  final int? userRanking;
 }
 
 final class OverviewMainBatchCommandIndexes {
@@ -206,8 +202,18 @@ final class OverviewBatchCommandBuilder {
         const OverviewCachedSectionSqlOmission(),
     Set<OverviewProgressiveSection>? includedSectionBatchSections,
     bool includeMainBatch = true,
+    bool includePaymentResumo = true,
+    bool includeUserRanking = true,
   }) {
-    final commands = <AgentSqlExecuteBatchCommand>[];
+    final main = includeMainBatch
+        ? buildMainCommands(
+            periodStart: periodStart,
+            periodEnd: periodEnd,
+            includePaymentResumo: includePaymentResumo,
+            includeUserRanking: includeUserRanking,
+          )
+        : null;
+    final commands = main?.commands ?? <AgentSqlExecuteBatchCommand>[];
 
     int add(String sql, Map<String, Object?> namedParams) {
       final index = commands.length;
@@ -219,32 +225,6 @@ final class OverviewBatchCommandBuilder {
         ),
       );
       return index;
-    }
-
-    final int main;
-    final int userRanking;
-    if (includeMainBatch) {
-      main = add(
-        ResumoParcelaFormaPagamentoSqlV2.query,
-        _parcelPeriodSqlParamsFromPeriodo(
-          ResumoParcelaFormaPagamentoFilter(
-            dataVendaInicio: periodStart,
-            dataVendaFim: periodEnd,
-          ),
-        ),
-      );
-      userRanking = add(
-        ResumoParcelaPorUsuarioSql.query,
-        _parcelPeriodSqlParamsFromPeriodo(
-          ResumoParcelaFormaPagamentoFilter(
-            dataVendaInicio: periodStart,
-            dataVendaFim: periodEnd,
-          ),
-        ),
-      );
-    } else {
-      main = 0;
-      userRanking = 0;
     }
 
     bool includesSection(OverviewProgressiveSection section) {
@@ -321,8 +301,8 @@ final class OverviewBatchCommandBuilder {
     return OverviewBatchCommands(
       commands: commands,
       indexes: OverviewBatchCommandIndexes(
-        main: main,
-        userRanking: userRanking,
+        main: main?.indexes.paymentResumo,
+        userRanking: main?.indexes.userRanking,
         monthly: monthly,
         weekday: weekday,
         daily: daily,

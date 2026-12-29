@@ -1,10 +1,15 @@
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/notas_entrada_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/notas_entrada_resumo_fornecedor_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_query_snapshots.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_report_refresh_executor.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_options.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/notas_entrada_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_ports.dart';
@@ -34,6 +39,12 @@ void main() {
   );
   setUpAll(() {
     registerFallbackValue(request);
+    registerFallbackValue(
+      const AgentSqlExecuteBatchRequest(
+        agentId: 'agent',
+        commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT 1')],
+      ),
+    );
   });
   late Queries queries;
   late Store store;
@@ -98,6 +109,129 @@ void main() {
       throwsA(isA<NetworkFailure>()),
     );
   });
+  test('a failed item prevents publishing a scheduled batch even with a successful RPC', () async {
+    const batch = AgentSqlExecuteBatchRequest(
+      agentId: 'agent',
+      commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT 1')],
+    );
+    when(
+      () => queries.executeSqlBatch(
+        any(),
+        cancelScope: any(named: 'cancelScope'),
+      ),
+    ).thenAnswer(
+      (_) async => const Success(
+        AgentSqlBatchExecutionResult(
+          items: [
+            AgentSqlBatchExecutionItem(
+              index: 0,
+              ok: false,
+              rows: [],
+              rowCount: 0,
+            ),
+          ],
+          totalCommands: 1,
+          successfulCommands: 0,
+          failedCommands: 1,
+        ),
+      ),
+    );
+    final capture = ScheduledQueryCapture();
+    final result = await capture.run(() => repository.executeSqlBatch(batch));
+    expect(result.getOrThrow().items.single.ok, isFalse);
+    expect(capture.incomplete, isTrue);
+    expect(capture.queries, isEmpty);
+  });
+
+  for (final suppliers in [false, true]) {
+    final reportId = suppliers ? 'purchaseSuppliers' : 'purchaseNotes';
+    test(
+      'publishes a full 50-row page for $reportId without changing the SQL window',
+      () async {
+        final rows = List.generate(
+          50,
+          (i) => <String, dynamic>{
+            'TotalCount': 120,
+            'TotalValorCompra': 1200.0,
+            'CodEmpresa': 1,
+            'CodFilial': 1,
+            'NomeFilial': 'Matriz',
+            'CodFornecedor': i + 1,
+            'NomeFornecedor': 'Fornecedor',
+            'ValorTotalCompra': 10.0,
+            if (suppliers) ...{
+              'QtdNotas': 1,
+              'TicketMedio': 10.0,
+            } else ...{
+              'CompraId': i + 1,
+              'CodTipoOperacaoCompra': 2,
+              'DescricaoTipoOperacaoCompra': 'Compra',
+              'NumeroDocumento': '100',
+              'DataEmissao': '2026-02-01',
+              'DataEntrada': '2026-02-02',
+              'DataLancamento': '2026-02-03',
+            },
+          },
+        );
+        when(
+          () =>
+              queries.executeSql(any(), cancelScope: any(named: 'cancelScope')),
+        ).thenAnswer((call) async {
+          final request =
+              call.positionalArguments.single as AgentSqlExecuteRequest;
+          expect(request.namedParams['startRow'], 51);
+          expect(request.namedParams['endRow'], 100);
+          expect(request.skipTransportCache, isTrue);
+          return Success(
+            AgentSqlExecutionResult(rows: rows, rowCount: rows.length),
+          );
+        });
+        final executor = RegisteredReportRefreshExecutor(
+          [CacheRefreshReport(reportId, 'Purchases')],
+          {
+            reportId: (s, period, scope) async {
+              final filter = NotasEntradaFilter(page: 2);
+              if (suppliers) {
+                final page =
+                    await NotasEntradaResumoFornecedorRepositoryImpl(repository)
+                        .loadPage(
+                          userId: s.userId,
+                          agentId: s.agentId,
+                          filter: filter,
+                          cancelScope: scope,
+                        );
+                expect(page.getOrThrow().items, hasLength(50));
+              } else {
+                final page = await NotasEntradaRepositoryImpl(repository)
+                    .loadPage(
+                      userId: s.userId,
+                      agentId: s.agentId,
+                      filter: filter,
+                      cancelScope: scope,
+                    );
+                expect(page.getOrThrow().items, hasLength(50));
+              }
+            },
+          },
+        );
+        final job = CacheRefreshSchedule(
+          id: 'purchases',
+          userId: 'user',
+          agentId: 'agent',
+          reportId: reportId,
+        );
+        final result = await executor.execute(
+          job,
+          job.resolvePeriod(DateTime.now()),
+          AgentQueriesCancelScope(),
+        );
+        final snapshot = (result['queries'] as Map).values.single as Map;
+        expect(snapshot['rowCount'], 50);
+        expect(snapshot['rows'], hasLength(50));
+      },
+    );
+  }
+
   test('hitting the row limit is conservatively incomplete', () async {
     final capture = ScheduledQueryCapture();
     await capture.run(
