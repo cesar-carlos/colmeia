@@ -17,6 +17,7 @@ Map<String, Object?> normalizeCacheRefreshFilters(
           ? 50
           : 20,
     },
+    if (report == 'productRevenueRanking') 'quantidadeProdutos': 15,
     if (report == 'productSales') 'origem': 'FrenteLoja',
     if (report == 'purchaseNotes' || report == 'purchaseSuppliers') ...{
       'codEmpresa': 1,

@@ -1,7 +1,13 @@
+import 'package:colmeia/core/di/injector_cache_refresh_reports.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/margem_produto_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/notas_entrada_itens_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/notas_entrada_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/notas_entrada_resumo_fornecedor_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/ranking_produtos_faturamento_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/resumo_produto_venda_lucratividade_mensal_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/resumo_produto_venda_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_query_snapshots.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_report_refresh_executor.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
@@ -12,12 +18,29 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_executi
 import 'package:colmeia/features/agent_queries/domain/entities/notas_entrada_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/margem_produto_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/notas_entrada_itens_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/notas_entrada_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/notas_entrada_resumo_fornecedor_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/ranking_produtos_faturamento_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/resumo_produto_venda_lucratividade_mensal_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/resumo_produto_venda_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_ports.dart';
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_report.dart';
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_schedule.dart';
+import 'package:colmeia/features/client_agents/domain/repositories/agent_client_token_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart';
+
+class _Tokens implements AgentClientTokenReader {
+  @override
+  Future<Map<String, String>> readMany({
+    required String userId,
+    required Iterable<String> agentIds,
+  }) async => {for (final agent in agentIds) agent: 'token'};
+}
 
 class Queries extends Mock implements AgentQueriesRepository {}
 
@@ -232,6 +255,144 @@ void main() {
     );
   }
 
+  for (final report in [
+    'purchaseNotes',
+    'purchaseSuppliers',
+    'purchaseItems',
+    'productSales',
+    'productMargin',
+    'monthlyProfit',
+    'productRevenueRanking',
+  ]) {
+    test(
+      'should reuse scheduled $report after authorization even with the transport cache disabled',
+      () async {
+        final getIt = GetIt.asNewInstance();
+        addTearDown(getIt.reset);
+        getIt
+          ..registerSingleton<AgentClientTokenReader>(_Tokens())
+          ..registerSingleton<MargemProdutoRepository>(
+            MargemProdutoRepositoryImpl(repository),
+          )
+          ..registerSingleton<ResumoProdutoVendaRepository>(
+            ResumoProdutoVendaRepositoryImpl(repository),
+          )
+          ..registerSingleton<ResumoProdutoVendaLucratividadeMensalRepository>(
+            ResumoProdutoVendaLucratividadeMensalRepositoryImpl(repository),
+          )
+          ..registerSingleton<RankingProdutosFaturamentoRepository>(
+            RankingProdutosFaturamentoRepositoryImpl(repository),
+          )
+          ..registerSingleton<NotasEntradaRepository>(
+            NotasEntradaRepositoryImpl(repository),
+          )
+          ..registerSingleton<NotasEntradaResumoFornecedorRepository>(
+            NotasEntradaResumoFornecedorRepositoryImpl(repository),
+          )
+          ..registerSingleton<NotasEntradaItensRepository>(
+            NotasEntradaItensRepositoryImpl(repository),
+          );
+        final executor = createReportRefreshExecutor(getIt);
+        final job = CacheRefreshSchedule(
+          id: 'job',
+          userId: 'user',
+          agentId: 'agent',
+          reportId: report,
+          filters: {if (report == 'purchaseItems') 'compraId': 413},
+        );
+        final now = DateTime.now();
+        final period = job.resolvePeriod(now);
+        final rows = <Map<String, dynamic>>[
+          if (report == 'monthlyProfit')
+            {
+              'CodEmpresa': 1,
+              'CodFilial': 1,
+              'Ano': 2026,
+              'Mes': 7,
+              'AnoMes': '2026/07',
+              'QtdVendas': 10,
+              'QtdItensVendido': 10,
+              'ValorTotalCustoMedio': 100,
+              'CustoReposicao': 80,
+              'PontoEquilibrio': 0,
+              'ValorTotalItem': 200,
+            }
+          else if (report == 'productRevenueRanking')
+            {
+              'CodEmpresa': 1,
+              'CodFilial': 1,
+              'CodProduto': 100,
+              'NomeProduto': 'Produto A',
+              'CodUnidadeMedida': 'UN',
+              'CodGrupoProduto': 10,
+              'NomeGrupoProduto': 'Grupo',
+              'ValorVenda': 50.5,
+              'Posicao': 1,
+              'Percentual': 100.0,
+            }
+          else if (report != 'purchaseItems')
+            {'TotalCount': 0, 'TotalValorCompra': 0},
+        ];
+        when(
+          () =>
+              queries.executeSql(any(), cancelScope: any(named: 'cancelScope')),
+        ).thenAnswer(
+          (_) async => Success(
+            AgentSqlExecutionResult(rows: rows, rowCount: rows.length),
+          ),
+        );
+
+        final data = await executor.execute(
+          job,
+          period,
+          AgentQueriesCancelScope(),
+        );
+        final key = (data['queries'] as Map).keys.single as String;
+        final metadata = CacheRefreshRecord(
+          schedule: job,
+          revision: 'r1',
+          state: CacheRefreshState(lastSuccess: now.toUtc()),
+          queryKeys: [key],
+        );
+        final stored = CacheRefreshRecord(
+          schedule: job,
+          revision: metadata.revision,
+          state: metadata.state,
+          snapshot: {
+            'complete': true,
+            'periodStart': period.start.toIso8601String(),
+            'periodEnd': period.end.toIso8601String(),
+            'data': data,
+          },
+        );
+        when(() => store.list('user')).thenAnswer((_) async => [metadata]);
+        when(() => store.read('user', 'job')).thenAnswer((_) async => stored);
+        when(() => store.read('user', 'job', includeSnapshot: false))
+            .thenAnswer((_) async => metadata);
+
+        // Same repository and filter as the job, outside scheduled capture.
+        await executor.handlers[report]!(
+          job,
+          period,
+          AgentQueriesCancelScope(),
+        );
+
+        final call =
+            verify(
+                  () => queries.executeSql(
+                    captureAny(),
+                    cancelScope: any(named: 'cancelScope'),
+                  ),
+                ).captured.single
+                as AgentSqlExecuteRequest;
+        expect(call.skipTransportCache, isTrue);
+        verify(() => presence.reconcile('user', 'agent')).called(1);
+        verify(() => store.read('user', 'job', includeSnapshot: false))
+            .called(1);
+      },
+    );
+  }
+
   test('hitting the row limit is conservatively incomplete', () async {
     final capture = ScheduledQueryCapture();
     await capture.run(
@@ -245,25 +406,31 @@ void main() {
     );
     expect(capture.incomplete, isTrue);
   });
-  Future<void> seed() async {
+  Future<void> seed({
+    Duration age = Duration.zero,
+    bool complete = true,
+    Map<String, dynamic>? queriesByKey,
+  }) async {
     final now = DateTime.now();
     final period = schedule.resolvePeriod(now);
     final record = CacheRefreshRecord(
       schedule: schedule,
       revision: 'revision',
-      state: CacheRefreshState(lastSuccess: now.toUtc()),
+      state: CacheRefreshState(lastSuccess: now.toUtc().subtract(age)),
       snapshot: {
-        'complete': true,
+        'complete': complete,
         'periodStart': period.start.toIso8601String(),
         'periodEnd': period.end.toIso8601String(),
         'data': {
-          'queries': {
-            AgentQueriesRequestKey.build(request): {
-              'kind': 'sql',
-              'rows': response.rows,
-              'rowCount': 1,
-            },
-          },
+          'queries':
+              queriesByKey ??
+              {
+                AgentQueriesRequestKey.build(request): {
+                  'kind': 'sql',
+                  'rows': response.rows,
+                  'rowCount': 1,
+                },
+              },
         },
       },
     );
@@ -286,6 +453,176 @@ void main() {
       verify(() => presence.reconcile('user', 'agent')).called(1);
     },
   );
+  final scheduledOnly = request.copyWith(
+    skipTransportCache: true,
+    allowScheduledSnapshot: true,
+  );
+
+  test('an explicit reload bypasses an opted-in scheduled result and the transport TTL', () async {
+    await seed();
+    final scope = AgentQueriesCancelScope(skipScheduledSnapshots: true);
+    await repository.executeSql(scheduledOnly, cancelScope: scope);
+    verify(() => queries.executeSql(scheduledOnly, cancelScope: scope))
+        .called(1);
+    verifyZeroInteractions(store);
+    verifyZeroInteractions(presence);
+  });
+
+  test(
+    'should keep transport cache available when scheduled reads are disabled',
+    () async {
+      await seed();
+      final transportOnly = request.copyWith(allowScheduledSnapshot: false);
+      await repository.executeSql(transportOnly);
+      verify(() => queries.executeSql(transportOnly)).called(1);
+      expect(transportOnly.skipTransportCache, isFalse);
+      verifyZeroInteractions(store);
+    },
+  );
+
+  test(
+    'should bypass existing scheduled data when capturing a fresh query',
+    () async {
+      await seed();
+      final capture = ScheduledQueryCapture();
+      await capture.run(() => repository.executeSql(scheduledOnly));
+      final fresh =
+          verify(() => queries.executeSql(captureAny())).captured.single
+              as AgentSqlExecuteRequest;
+      expect(fresh.skipTransportCache, isTrue);
+      expect(fresh.allowScheduledSnapshot, isFalse);
+      expect(
+        capture.queries.keys.single,
+        AgentQueriesRequestKey.build(request),
+      );
+      verifyZeroInteractions(store);
+    },
+  );
+
+  test(
+    'should fall back to the original request when access is denied',
+    () async {
+      await seed();
+      when(() => presence.reconcile('user', 'agent'))
+          .thenAnswer((_) async => RefreshAgentAvailability.denied);
+      when(() => queries.executeSql(scheduledOnly)).thenAnswer(
+        (_) async => const Failure(NetworkFailure(message: 'no access')),
+      );
+      final result = await repository.executeSql(scheduledOnly);
+      expect(result.exceptionOrNull(), isA<NetworkFailure>());
+      verify(() => presence.reconcile('user', 'agent')).called(1);
+      verify(() => queries.executeSql(scheduledOnly)).called(1);
+    },
+  );
+
+  test(
+    'should recheck the active snapshot after permission validation',
+    () async {
+      await seed();
+      when(() => store.read('user', 'job', includeSnapshot: false)).thenAnswer(
+        (_) async => CacheRefreshRecord(
+          schedule: schedule,
+          revision: 'revision',
+          snapshotId: 'new-generation',
+          state: CacheRefreshState(lastSuccess: DateTime.now().toUtc()),
+        ),
+      );
+      await repository.executeSql(scheduledOnly);
+      verify(() => presence.reconcile('user', 'agent')).called(1);
+      verify(() => queries.executeSql(scheduledOnly)).called(1);
+    },
+  );
+
+  for (final expired in [true, false]) {
+    test(
+      'should ignore ${expired ? "expired" : "incomplete"} scheduled results',
+      () async {
+        await seed(
+          age: expired ? schedule.interval : Duration.zero,
+          complete: expired,
+        );
+        await repository.executeSql(scheduledOnly);
+        verify(() => queries.executeSql(scheduledOnly)).called(1);
+        verifyZeroInteractions(presence);
+      },
+    );
+  }
+
+  test(
+    'should keep filters, client token and agent in scheduled request identity',
+    () async {
+      await seed();
+      for (final other in [
+        scheduledOnly.copyWith(namedParams: {'page': 2}),
+        scheduledOnly.copyWith(clientToken: 'changed'),
+        scheduledOnly.copyWith(agentId: 'other'),
+      ]) {
+        await repository.executeSql(other);
+        verify(() => queries.executeSql(other)).called(1);
+      }
+      verifyZeroInteractions(presence);
+    },
+  );
+
+  test(
+    'should honor independent scheduled and transport policies on batch copies',
+    () async {
+      const batch = AgentSqlExecuteBatchRequest(
+        requestingUserId: 'user',
+        agentId: 'agent',
+        commands: [
+          AgentSqlExecuteBatchCommand(sql: 'SELECT value FROM report'),
+        ],
+      );
+      final optedIn = batch
+          .copyWith(skipTransportCache: true, allowScheduledSnapshot: true)
+          .copyWith(useRelay: false);
+      await seed(
+        queriesByKey: {
+          AgentQueriesRequestKey.buildBatch(batch): {
+            'kind': 'batch',
+            'items': [
+              {
+                'index': 0,
+                'rows': response.rows,
+                'rowCount': 1,
+                'columns': <Map<String, dynamic>>[],
+              },
+            ],
+          },
+        },
+      );
+      final saved = await repository.executeSqlBatch(optedIn);
+      expect(saved.getOrThrow().items.single.rows, response.rows);
+      verify(() => presence.reconcile('user', 'agent')).called(1);
+      verifyZeroInteractions(queries);
+      final fresh = optedIn.copyWith(allowScheduledSnapshot: false);
+      when(() => queries.executeSqlBatch(fresh)).thenAnswer(
+        (_) async => const Failure(NetworkFailure(message: 'fresh')),
+      );
+      final result = await repository.executeSqlBatch(fresh);
+      expect(result.exceptionOrNull(), isA<NetworkFailure>());
+      verify(() => queries.executeSqlBatch(fresh)).called(1);
+    },
+  );
+
+  test(
+    'should never use online scheduled data as an offline package',
+    () async {
+      await seed();
+      final offline = ScheduledQuerySnapshots(
+        queries,
+        store,
+        presence,
+        () => false,
+      );
+      await offline.executeSql(scheduledOnly);
+      verify(() => queries.executeSql(scheduledOnly)).called(1);
+      verifyZeroInteractions(store);
+      verifyZeroInteractions(presence);
+    },
+  );
+
   test('manual refresh bypasses snapshots', () async {
     await seed();
     await repository.executeSql(request.copyWith(skipTransportCache: true));

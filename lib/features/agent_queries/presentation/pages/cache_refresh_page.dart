@@ -446,6 +446,7 @@ const _filterLabels = {
   'codFilial': 'Código da filial',
   'codFornecedor': 'Código do fornecedor',
   'codVendedor': 'Código do vendedor',
+  'quantidadeProdutos': 'Quantidade de produtos (padrão de 15)',
   'bairro': 'Bairro',
   'municipio': 'Município',
   'compraId': 'Identificador da compra',

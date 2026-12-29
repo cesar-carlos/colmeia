@@ -56,6 +56,7 @@ class ProgressiveReportLoader<Row> {
             traceId: parent?.traceId,
             deadline: parent?.deadline,
             diagnostics: parent?.diagnostics,
+            skipScheduledSnapshots: parent?.skipScheduledSnapshots ?? false,
             progressObserver: AgentQueryProgressObserver((execution) {
               if (!active) return;
               if (mapRows != null) publish(mapRows(execution));

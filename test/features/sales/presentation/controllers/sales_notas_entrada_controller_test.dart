@@ -105,6 +105,22 @@ void main() {
 
   tearDown(() => controller.dispose());
 
+  test('should bypass scheduled results on explicit reload only', () async {
+    await controller.bindUser('user-1');
+    await controller.reload();
+
+    final scopes = verify(
+      () => repository.loadPage(
+        userId: 'user-1',
+        agentId: 'agent-1',
+        filter: any(named: 'filter'),
+        clientToken: 'token-1',
+        cancelScope: captureAny(named: 'cancelScope'),
+      ),
+    ).captured.cast<AgentQueriesCancelScope>();
+    expect(scopes.map((scope) => scope.skipScheduledSnapshots), [false, true]);
+  });
+
   test('loads the selected branch and jumps to a numbered page', () async {
     await controller.bindUser('user-1');
 

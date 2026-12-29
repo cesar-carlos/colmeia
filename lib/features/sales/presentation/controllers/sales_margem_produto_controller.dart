@@ -205,10 +205,14 @@ class SalesMargemProdutoController extends ChangeNotifier {
 
   Future<SalesMargemProdutoLoadOutcome> loadCatalog({
     bool clearVisibleCatalog = false,
+    bool forceRefresh = false,
   }) async {
     final generation = ++_sqlLoadGeneration;
     _abandonProgressiveCatalog();
-    _sqlCancelScope = _replaceCancelScope(_sqlCancelScope);
+    _sqlCancelScope = _replaceCancelScope(
+      _sqlCancelScope,
+      forceRefresh: forceRefresh,
+    );
     final sqlScope = _sqlCancelScope!;
 
     final userId = _boundUserId;
@@ -320,7 +324,7 @@ class SalesMargemProdutoController extends ChangeNotifier {
         previous: _query,
       );
       _notify();
-      return loadCatalog();
+      return loadCatalog(forceRefresh: forceRefresh);
     }
 
     _rows = pageResult.items;
@@ -658,10 +662,11 @@ class SalesMargemProdutoController extends ChangeNotifier {
   }
 
   AgentQueriesCancelScope _replaceCancelScope(
-    AgentQueriesCancelScope? previous,
-  ) {
+    AgentQueriesCancelScope? previous, {
+    bool forceRefresh = false,
+  }) {
     previous?.cancelAll();
-    final next = AgentQueriesCancelScope();
+    final next = AgentQueriesCancelScope(skipScheduledSnapshots: forceRefresh);
     _relayCancelScopeBinder?.call(next);
     return next;
   }

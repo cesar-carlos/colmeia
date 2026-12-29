@@ -101,9 +101,9 @@ class SalesNotasEntradaItensController extends ChangeNotifier {
     await _loadItems();
   }
 
-  Future<void> reload() => _loadItems();
+  Future<void> reload() => _loadItems(forceRefresh: true);
 
-  Future<void> _loadItems() async {
+  Future<void> _loadItems({bool forceRefresh = false}) async {
     final userId = _boundUserId;
     final agentId = _selectedAgentId;
     if (userId == null || agentId == null || !hasValidCompraId) {
@@ -111,7 +111,7 @@ class SalesNotasEntradaItensController extends ChangeNotifier {
     }
 
     final generation = ++_loadGeneration;
-    final scope = _replaceCancelScope();
+    final scope = _replaceCancelScope(forceRefresh: forceRefresh);
     _isLoading = true;
     _loadFailure = null;
     _missingClientToken = false;
@@ -161,9 +161,9 @@ class SalesNotasEntradaItensController extends ChangeNotifier {
     return NotasEntradaItensFilter(compraId: compraId);
   }
 
-  AgentQueriesCancelScope _replaceCancelScope() {
+  AgentQueriesCancelScope _replaceCancelScope({required bool forceRefresh}) {
     _cancelScope?.cancelAll();
-    final next = AgentQueriesCancelScope();
+    final next = AgentQueriesCancelScope(skipScheduledSnapshots: forceRefresh);
     _relayCancelScopeBinder?.call(next);
     _cancelScope = next;
     return next;

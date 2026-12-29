@@ -74,6 +74,7 @@ class DeadlineAgentQueriesRepository implements AgentQueriesRepository {
     final scope =
         AgentQueriesCancelScope(
             traceId: parent?.traceId,
+            skipScheduledSnapshots: parent?.skipScheduledSnapshots ?? false,
             deadline: AgentQueryDeadline(budget),
             progressObserver: parent?.progressObserver,
             diagnostics:

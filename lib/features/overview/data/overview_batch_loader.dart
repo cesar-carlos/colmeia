@@ -196,8 +196,10 @@ class OverviewBatchLoader {
     final factsWarmthChecker = _factsWarmthChecker;
     final useColdCacheMergedBatch =
         loadsCachedSectionsViaUseCases &&
+        _usesCachedDailyMonthlySections &&
         factsWarmthChecker != null &&
         !await factsWarmthChecker.areDailyMonthlyFactsWarm(
+          sectionRequest: sectionRequest,
           userId: userId,
           targets: plan.plannedTargets,
           dailyFilter: dailyTotalFilter,

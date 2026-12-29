@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/progressive_report_loader.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_progress.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/presentation/controllers/progressive_report_controller.dart';
@@ -9,6 +10,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:result_dart/result_dart.dart';
 
 void main() {
+  test('a manual refresh should bypass scheduled snapshots through progressive loading', () async {
+    final controller = ProgressiveReportController<int>();
+    addTearDown(controller.dispose);
+    final result = await controller.load(
+      (parent) => const ProgressiveReportLoader<int>().loadBatches(
+        parent: parent,
+        execute: (scope, publish) async {
+          expect(scope.skipScheduledSnapshots, isTrue);
+          return const Success([1, 2]);
+        },
+      ),
+      cancelScope: AgentQueriesCancelScope(skipScheduledSnapshots: true),
+    );
+    expect(result.getOrThrow(), [1, 2]);
+  });
+
   test('should reuse immutable rows until progress changes the data', () async {
     final source = StreamController<AppResult<AgentQueryProgress<int>>>();
     final controller = ProgressiveReportController<int>();

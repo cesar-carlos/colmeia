@@ -7,6 +7,7 @@ import 'package:colmeia/features/agent_queries/domain/entities/notas_entrada_fil
 import 'package:colmeia/features/agent_queries/domain/entities/notas_entrada_itens_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/produto_vendido_tendencia_de_venda_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/produto_vendido_tendencia_de_venda_media_movel_filter.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/ranking_produtos_faturamento_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_produto_venda_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_produto_venda_lucratividade_mensal_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_vendas_municipio_filial_periodo_filter.dart';
@@ -17,6 +18,7 @@ import 'package:colmeia/features/agent_queries/domain/repositories/notas_entrada
 import 'package:colmeia/features/agent_queries/domain/repositories/notas_entrada_resumo_fornecedor_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/produto_vendido_tendencia_de_venda_media_movel_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/produto_vendido_tendencia_de_venda_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/ranking_produtos_faturamento_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/resumo_produto_venda_lucratividade_mensal_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/resumo_produto_venda_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/resumo_total_vendas_municipio_filial_periodo_repository.dart';
@@ -67,6 +69,11 @@ RegisteredReportRefreshExecutor createReportRefreshExecutor(GetIt getIt) {
     const CacheRefreshReport(
       'monthlyProfit',
       'Lucratividade mensal',
+    ),
+    const CacheRefreshReport(
+      'productRevenueRanking',
+      'Ranking de produtos por faturamento',
+      fields: {'quantidadeProdutos': RefreshFilterType.integer},
     ),
     const CacheRefreshReport(
       'productSales',
@@ -210,6 +217,27 @@ RegisteredReportRefreshExecutor createReportRefreshExecutor(GetIt getIt) {
         agentIds: [s.agentId],
       );
       (await getIt<ResumoProdutoVendaLucratividadeMensalRepository>().loadAll(
+        userId: s.userId,
+        agentId: s.agentId,
+        filter: filter,
+        clientToken: tokens[s.agentId],
+        cancelScope: scope,
+      )).getOrThrow();
+    },
+    'productRevenueRanking': (s, p, scope) async {
+      wireAgentQueriesCancelScopeHandlers(getIt, scope);
+      final filter = RankingProdutosFaturamentoFilter(
+        dataVendaInicio: p.start,
+        dataVendaFim: p.end,
+        quantidadeProdutos: (s.filters['quantidadeProdutos'] as int?) ?? 15,
+      );
+      final invalid = filter.validationError();
+      if (invalid != null) throw ValidationFailure(message: invalid);
+      final tokens = await getIt<AgentClientTokenReader>().readMany(
+        userId: s.userId,
+        agentIds: [s.agentId],
+      );
+      (await getIt<RankingProdutosFaturamentoRepository>().load(
         userId: s.userId,
         agentId: s.agentId,
         filter: filter,

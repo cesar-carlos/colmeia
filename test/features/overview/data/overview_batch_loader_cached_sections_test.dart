@@ -9,6 +9,7 @@ import 'package:colmeia/features/agent_queries/data/queries/resumo_parcelas_dia_
 import 'package:colmeia/features/agent_queries/data/queries/resumo_parcelas_mensal_sql.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_produto_venda_lucratividade_sql.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_total_diario_vendas_sql.dart';
+import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execution_strategy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target.dart';
@@ -36,6 +37,8 @@ import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart';
 
 import '../../agent_queries/data/facts/memory_agent_query_facts_store.dart';
+
+class _MockFactsStore extends Mock implements AgentQueryFactsStore {}
 
 class _MockTargetResolver extends Mock implements AgentQueryTargetResolver {}
 
@@ -271,6 +274,108 @@ void main() {
         .last;
     return result.getOrThrow().targetResults.single;
   }
+
+  test(
+    'Home should reuse monthly facts when daily facts are missing',
+    () async {
+      final store = _MockFactsStore();
+      final reads = <String>[];
+      when(
+        () => store.readPayload(
+          storageKey: any(named: 'storageKey'),
+          expectedSchemaVersion: any(named: 'expectedSchemaVersion'),
+        ),
+      ).thenAnswer((call) async {
+        final key = call.namedArguments[#storageKey] as String;
+        reads.add(key);
+        return key.contains(':monthlyParcels:') ? [1] : null;
+      });
+      final loader = loaderWithCachedSections(
+        warmthChecker: OverviewCachedFactsWarmthChecker(
+          factsStore: store,
+          clock: () => DateTime(2026, 5),
+        ),
+      );
+      when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+        (_) async => Success(
+          _batchResult(
+            commandCount: 1,
+            rowsByIndex: {
+              0: [_userRankingRow()],
+            },
+          ),
+        ),
+      );
+
+      final result = await runDefaultLoad(
+        loader: loader,
+        sectionRequest: OverviewSectionRequest.home,
+      );
+
+      expect(reads, isNotEmpty);
+      expect(reads, everyElement(contains(':monthlyParcels:')));
+      expect(result.hasAnyFailure, isFalse);
+      expect(result.userRankingRows.single.qtdVendas, 3);
+      final request =
+          verify(() => agentQueriesRepository.executeSqlBatch(captureAny()))
+                  .captured
+                  .single
+              as AgentSqlExecuteBatchRequest;
+      expect(request.commands, hasLength(1));
+      verifyZeroInteractions(loadDaily);
+      verify(
+        () => loadMonthly.call(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          filter: any(named: 'filter'),
+          clientToken: any(named: 'clientToken'),
+          bridgeTimeoutMs: any(named: 'bridgeTimeoutMs'),
+          hubPresenceOnlineAgentIdsSnapshot: any(
+            named: 'hubPresenceOnlineAgentIdsSnapshot',
+          ),
+          hubConnectedFromApprovedCatalogRow: any(
+            named: 'hubConnectedFromApprovedCatalogRow',
+          ),
+          cancelScope: any(named: 'cancelScope'),
+          cachePolicy: any(named: 'cachePolicy'),
+        ),
+      ).called(1);
+    },
+  );
+
+  test('a ranking-only load should not probe daily or monthly facts', () async {
+    final store = _MockFactsStore();
+    when(
+      () => store.readPayload(
+        storageKey: any(named: 'storageKey'),
+        expectedSchemaVersion: any(named: 'expectedSchemaVersion'),
+      ),
+    ).thenAnswer((_) async => null);
+    when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+      (_) async => Success(
+        _batchResult(
+          commandCount: 1,
+          rowsByIndex: {
+            0: [_userRankingRow()],
+          },
+        ),
+      ),
+    );
+    final result = await runDefaultLoad(
+      loader: loaderWithCachedSections(
+        warmthChecker: OverviewCachedFactsWarmthChecker(
+          factsStore: store,
+          clock: () => DateTime(2026, 5),
+        ),
+      ),
+      sectionRequest: OverviewSectionRequest.forChartSection(
+        OverviewProgressiveSection.userRanking,
+      ),
+    );
+
+    expect(result.userRankingRows.single.qtdVendas, 3);
+    verifyZeroInteractions(store);
+  });
 
   test('a cold Home keeps its requested main and monthly commands', () async {
     final loader = loaderWithCachedSections(

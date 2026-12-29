@@ -169,12 +169,15 @@ mixin AutoRefreshStateMixin<T extends StatefulWidget> on State<T> {
   }
 
   @protected
-  Future<void> reloadWithAutoRefresh({bool force = false}) async {
+  Future<void> reloadWithAutoRefresh({
+    bool force = false,
+    Future<void> Function()? reload,
+  }) async {
     if (!force && _autoRefreshActiveReloads > 0) {
       return;
     }
     _cancelAutoRefreshTimer();
-    await _trackAutoRefreshReload(performAutoRefreshReload);
+    await _trackAutoRefreshReload(reload ?? performAutoRefreshReload);
   }
 
   @protected

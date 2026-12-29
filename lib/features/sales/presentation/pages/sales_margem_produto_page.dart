@@ -175,17 +175,14 @@ class _SalesMargemProdutoPageState extends State<SalesMargemProdutoPage>
     if (!mounted) {
       return;
     }
-    await _loadCatalog();
+    await _handleCatalogLoad(() => _controller.loadCatalog());
   }
 
   @override
   Future<void> performAutoRefreshReload() => _loadCatalog();
 
-  Future<void> _loadCatalog({bool clearVisibleCatalog = false}) {
-    return _handleCatalogLoad(
-      () => _controller.loadCatalog(clearVisibleCatalog: clearVisibleCatalog),
-    );
-  }
+  Future<void> _loadCatalog() =>
+      _handleCatalogLoad(() => _controller.loadCatalog(forceRefresh: true));
 
   Future<void> _handleCatalogLoad(
     Future<SalesMargemProdutoLoadOutcome?> Function() load,

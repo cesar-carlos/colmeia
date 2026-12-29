@@ -139,8 +139,17 @@ class OverviewRepositoryImpl implements OverviewRepository {
     final executionStrategy = resolveOverviewExecutionStrategy(filter);
     final cachePolicy = mapOverviewLoadPolicyToAgentQuery(policy);
 
+    final sections = sectionRequest.sectionBatchSections;
+    final needsDaily = sections.contains(OverviewProgressiveSection.dailySales);
+    final needsMonthly = sections.contains(
+      OverviewProgressiveSection.monthlyParcels,
+    );
     if (policy == OverviewLoadPolicy.forceRefresh) {
-      await _invalidateOverviewCachedFacts(userId: userId);
+      await _invalidateOverviewCachedFacts(
+        userId: userId,
+        daily: needsDaily,
+        monthly: needsMonthly,
+      );
     }
 
     try {
@@ -343,7 +352,11 @@ class OverviewRepositoryImpl implements OverviewRepository {
             batchResults: batchResults,
             period: period,
           );
-          if (!sectionRequest.restrictToReferencePeriod) {
+          // The coordinator always loads both series. Do not expand a
+          // selective request into a full background refresh.
+          if (!sectionRequest.restrictToReferencePeriod &&
+              needsDaily &&
+              needsMonthly) {
             _scheduleFactsPrefetch(
               userId: userId,
               targets: loaded.plan.plannedTargets,
@@ -392,20 +405,26 @@ class OverviewRepositoryImpl implements OverviewRepository {
     }
   }
 
-  Future<void> _invalidateOverviewCachedFacts({required String userId}) async {
+  Future<void> _invalidateOverviewCachedFacts({
+    required String userId,
+    required bool daily,
+    required bool monthly,
+  }) async {
     final factsStore = _factsStore;
     if (factsStore == null) {
       return;
     }
     await Future.wait([
-      factsStore.removeMatchingFactKind(
-        userId: userId,
-        factKind: AgentQueryFactKind.dailySales,
-      ),
-      factsStore.removeMatchingFactKind(
-        userId: userId,
-        factKind: AgentQueryFactKind.monthlyParcels,
-      ),
+      if (daily)
+        factsStore.removeMatchingFactKind(
+          userId: userId,
+          factKind: AgentQueryFactKind.dailySales,
+        ),
+      if (monthly)
+        factsStore.removeMatchingFactKind(
+          userId: userId,
+          factKind: AgentQueryFactKind.monthlyParcels,
+        ),
     ]);
   }
 

@@ -119,6 +119,7 @@ class ResumoProdutoVendaRepositoryImpl
       // ignore: avoid_redundant_argument_values
       relayMode: AgentSqlRelayMode.unary,
       skipTransportCache: true,
+      allowScheduledSnapshot: true,
     );
 
     return AgentSqlRepositoryExecution.execute<ResumoProdutoVendaPageResult>(

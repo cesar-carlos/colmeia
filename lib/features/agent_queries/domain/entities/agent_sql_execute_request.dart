@@ -51,6 +51,7 @@ class AgentSqlExecuteRequest {
     this.outboundCompression,
     this.payloadFrameCompression,
     this.skipTransportCache = false,
+    this.allowScheduledSnapshot,
     this.transportRpcId,
   });
 
@@ -140,6 +141,10 @@ class AgentSqlExecuteRequest {
   /// When true, [CachingAgentQueriesRepository] does not return a cached SQL
   /// result (used with business-layer [AgentQueryLoadPolicy.forceRefresh]).
   final bool skipTransportCache;
+
+  /// Override scheduled reads independently of the transport TTL. Without
+  /// an override, an existing cache bypass still requests fresh data.
+  final bool? allowScheduledSnapshot;
 
   /// Stable JSON-RPC / relay `clientRequestId` for the logical operation.
   ///
@@ -240,6 +245,7 @@ class AgentSqlExecuteRequest {
     AgentOutboundCompression? outboundCompression,
     RelayPayloadFrameCompression? payloadFrameCompression,
     bool? skipTransportCache,
+    bool? allowScheduledSnapshot,
     String? transportRpcId,
   }) {
     return AgentSqlExecuteRequest(
@@ -265,6 +271,8 @@ class AgentSqlExecuteRequest {
       payloadFrameCompression:
           payloadFrameCompression ?? this.payloadFrameCompression,
       skipTransportCache: skipTransportCache ?? this.skipTransportCache,
+      allowScheduledSnapshot:
+          allowScheduledSnapshot ?? this.allowScheduledSnapshot,
       transportRpcId: transportRpcId ?? this.transportRpcId,
     );
   }

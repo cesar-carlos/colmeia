@@ -263,7 +263,8 @@ class SalesNotasEntradaController extends ChangeNotifier {
     await _loadPage(clearVisibleRows: true);
   }
 
-  Future<void> reload() => _loadPage(clearVisibleRows: _activeRowsAreEmpty);
+  Future<void> reload() =>
+      _loadPage(clearVisibleRows: _activeRowsAreEmpty, forceRefresh: true);
 
   Future<void> applySearch(String? raw) async {
     final next = SalesNotasEntradaSearch.normalize(raw);
@@ -349,7 +350,10 @@ class SalesNotasEntradaController extends ChangeNotifier {
     await _loadPage(clearVisibleRows: true);
   }
 
-  Future<void> _loadPage({required bool clearVisibleRows}) async {
+  Future<void> _loadPage({
+    required bool clearVisibleRows,
+    bool forceRefresh = false,
+  }) async {
     final userId = _boundUserId;
     final agentId = _selectedAgentId;
     if (userId == null || agentId == null) {
@@ -363,7 +367,7 @@ class SalesNotasEntradaController extends ChangeNotifier {
     }
 
     final generation = ++_loadGeneration;
-    final scope = _replaceCancelScope();
+    final scope = _replaceCancelScope(forceRefresh: forceRefresh);
     final loadingView = _view;
     _isLoading = true;
     _loadFailure = null;
@@ -430,7 +434,7 @@ class SalesNotasEntradaController extends ChangeNotifier {
     _isLoading = false;
     _notifyListenersIfAlive();
     if (reloadClampedPage) {
-      await _loadPage(clearVisibleRows: false);
+      await _loadPage(clearVisibleRows: false, forceRefresh: forceRefresh);
     }
   }
 
@@ -581,9 +585,9 @@ class SalesNotasEntradaController extends ChangeNotifier {
     );
   }
 
-  AgentQueriesCancelScope _replaceCancelScope() {
+  AgentQueriesCancelScope _replaceCancelScope({required bool forceRefresh}) {
     _cancelScope?.cancelAll();
-    final next = AgentQueriesCancelScope();
+    final next = AgentQueriesCancelScope(skipScheduledSnapshots: forceRefresh);
     _relayCancelScopeBinder?.call(next);
     _cancelScope = next;
     return next;

@@ -18,6 +18,7 @@ class AgentSqlExecuteBatchRequest {
     this.apiVersion = kColmeiaAgentBatchApiVersion,
     this.payloadFrameCompression,
     this.skipTransportCache = false,
+    this.allowScheduledSnapshot,
     this.transportRpcId,
   });
 
@@ -36,6 +37,10 @@ class AgentSqlExecuteBatchRequest {
   final String apiVersion;
   final RelayPayloadFrameCompression? payloadFrameCompression;
   final bool skipTransportCache;
+
+  /// Override scheduled reads independently of the transport TTL. Without
+  /// an override, an existing cache bypass still requests fresh data.
+  final bool? allowScheduledSnapshot;
 
   /// Same semantics as `transportRpcId` on single execute requests.
   final String? transportRpcId;
@@ -103,6 +108,7 @@ class AgentSqlExecuteBatchRequest {
     String? apiVersion,
     RelayPayloadFrameCompression? payloadFrameCompression,
     bool? skipTransportCache,
+    bool? allowScheduledSnapshot,
     String? transportRpcId,
   }) {
     return AgentSqlExecuteBatchRequest(
@@ -124,6 +130,8 @@ class AgentSqlExecuteBatchRequest {
       payloadFrameCompression:
           payloadFrameCompression ?? this.payloadFrameCompression,
       skipTransportCache: skipTransportCache ?? this.skipTransportCache,
+      allowScheduledSnapshot:
+          allowScheduledSnapshot ?? this.allowScheduledSnapshot,
       transportRpcId: transportRpcId ?? this.transportRpcId,
     );
   }

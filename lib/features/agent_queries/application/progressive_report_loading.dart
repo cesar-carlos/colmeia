@@ -54,6 +54,7 @@ abstract final class ProgressiveReportLoading {
     final scope =
         AgentQueriesCancelScope(
             traceId: parent?.traceId,
+            skipScheduledSnapshots: parent?.skipScheduledSnapshots ?? false,
             deadline: parent?.deadline,
             diagnostics: parent?.diagnostics,
           )

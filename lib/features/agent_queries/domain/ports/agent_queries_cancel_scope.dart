@@ -31,6 +31,7 @@ class AgentQueriesCancelScope {
     this.deadline,
     this.diagnostics,
     this.progressObserver,
+    this.skipScheduledSnapshots = false,
   }) : traceId = traceId ?? const Uuid().v4();
 
   /// Correlates all SQL commands issued under this load (relay `meta.trace_id`).
@@ -38,6 +39,11 @@ class AgentQueriesCancelScope {
   final AgentQueryDeadline? deadline;
   final AgentQueryDiagnostics? diagnostics;
   final AgentQueryProgressObserver? progressObserver;
+
+  /// Explicit reloads must fetch fresh rows for the whole operation, including
+  /// any child page requests made by a progressive report.
+  final bool skipScheduledSnapshots;
+
   bool get hasPublishedRows => progressObserver?.hasPublishedRows ?? false;
 
   Future<bool> waitForRetry(Duration delay) async {

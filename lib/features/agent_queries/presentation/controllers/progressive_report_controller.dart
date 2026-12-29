@@ -48,6 +48,8 @@ class ProgressiveReportController<Row> extends ChangeNotifier {
     final scope =
         AgentQueriesCancelScope(
             traceId: cancelScope?.traceId,
+            skipScheduledSnapshots:
+                cancelScope?.skipScheduledSnapshots ?? false,
             deadline: cancelScope?.deadline,
             diagnostics: cancelScope?.diagnostics,
           )

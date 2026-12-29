@@ -36,23 +36,27 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
   final CacheRefreshScheduleRepository _store;
   final CacheRefreshPresence _presence;
   final bool Function() _online;
+
+  bool _isCurrent(CacheRefreshRecord record, String user, String agent) {
+    final success = record.state.lastSuccess;
+    return record.schedule.enabled &&
+        record.schedule.userId == user &&
+        record.schedule.agentId == agent &&
+        record.schedule.reportVersion == 1 &&
+        record.state.status != CacheRefreshStatus.accessUnavailable &&
+        success != null &&
+        DateTime.now().toUtc().difference(success) < record.schedule.interval;
+  }
+
   Future<Map<String, dynamic>?> _read(
     String? user,
     String agent,
     String key,
   ) async {
     if (user == null || !_online()) return null;
-    final now = DateTime.now().toUtc();
     final records = await _store.list(user);
     for (final record in records) {
-      if (!record.schedule.enabled ||
-          record.schedule.agentId != agent ||
-          record.state.status == CacheRefreshStatus.accessUnavailable ||
-          record.state.lastSuccess == null ||
-          now.difference(record.state.lastSuccess!) >=
-              record.schedule.interval) {
-        continue;
-      }
+      if (!_isCurrent(record, user, agent)) continue;
       if (record.snapshot == null && !record.queryKeys.contains(key)) continue;
       final loaded = record.snapshot != null
           ? record
@@ -79,7 +83,13 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
         record.schedule.id,
         includeSnapshot: false,
       );
-      if (current?.revision != record.revision) return null;
+      if (current == null ||
+          current.revision != record.revision ||
+          current.snapshotId != record.snapshotId ||
+          !_isCurrent(current, user, agent) ||
+          !_online()) {
+        return null;
+      }
       return Map<String, dynamic>.from(entry);
     }
     return null;
@@ -91,9 +101,10 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     AgentQueriesCancelScope? cancelScope,
   }) async {
     final capture = ScheduledQueryCapture.current;
-    final key = AgentQueriesRequestKey.build(request);
+    late final key = AgentQueriesRequestKey.build(request);
     if (capture == null &&
-        !request.skipTransportCache &&
+        (request.allowScheduledSnapshot ?? !request.skipTransportCache) &&
+        !(cancelScope?.skipScheduledSnapshots ?? false) &&
         !(cancelScope?.isCancelled ?? false)) {
       final saved = await _read(
         request.trimmedRequestingUserId,
@@ -114,7 +125,12 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
       }
     }
     final result = await _delegate.executeSql(
-      capture == null ? request : request.copyWith(skipTransportCache: true),
+      capture == null
+          ? request
+          : request.copyWith(
+              skipTransportCache: true,
+              allowScheduledSnapshot: false,
+            ),
       cancelScope: cancelScope ?? capture?.cancelScope,
     );
     final value = result.getOrNull();
@@ -141,9 +157,10 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     AgentQueriesCancelScope? cancelScope,
   }) async {
     final capture = ScheduledQueryCapture.current;
-    final key = AgentQueriesRequestKey.buildBatch(request);
+    late final key = AgentQueriesRequestKey.buildBatch(request);
     if (capture == null &&
-        !request.skipTransportCache &&
+        (request.allowScheduledSnapshot ?? !request.skipTransportCache) &&
+        !(cancelScope?.skipScheduledSnapshots ?? false) &&
         !(cancelScope?.isCancelled ?? false)) {
       final saved = await _read(
         request.trimmedRequestingUserId,
@@ -178,7 +195,12 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
       }
     }
     final result = await _delegate.executeSqlBatch(
-      capture == null ? request : request.copyWith(skipTransportCache: true),
+      capture == null
+          ? request
+          : request.copyWith(
+              skipTransportCache: true,
+              allowScheduledSnapshot: false,
+            ),
       cancelScope: cancelScope ?? capture?.cancelScope,
     );
     final value = result.getOrNull();

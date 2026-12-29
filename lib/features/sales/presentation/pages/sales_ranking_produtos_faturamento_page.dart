@@ -190,8 +190,12 @@ class _SalesRankingProdutosFaturamentoPageState
     if (nextSelection != _sessionService.selectedAgentId) {
       unawaited(_sessionService.setSelectedAgentId(nextSelection));
     }
-    unawaited(_reload());
+    unawaited(_loadSelectedFilters());
   }
+
+  Future<void> _loadSelectedFilters() => reloadWithAutoRefresh(
+    reload: () => _loadSelection(forceRefresh: false),
+  );
 
   Future<void> _reload() => reloadWithAutoRefresh();
 
@@ -212,7 +216,9 @@ class _SalesRankingProdutosFaturamentoPageState
   bool get autoRefreshPageLoading => _loading;
 
   @override
-  Future<void> performAutoRefreshReload() async {
+  Future<void> performAutoRefreshReload() => _loadSelection(forceRefresh: true);
+
+  Future<void> _loadSelection({required bool forceRefresh}) async {
     final auth = context.read<AuthController>();
     final userId = auth.session?.userId;
     final agentId = _selectedAgentId;
@@ -220,7 +226,9 @@ class _SalesRankingProdutosFaturamentoPageState
 
     final generation = ++_sqlLoadGeneration;
     _sqlCancelScope?.cancelAll();
-    final sqlScope = AgentQueriesCancelScope();
+    final sqlScope = AgentQueriesCancelScope(
+      skipScheduledSnapshots: forceRefresh,
+    );
     _sqlCancelScope = sqlScope;
     widget.relayCancelScopeBinder?.call(sqlScope);
 
@@ -325,7 +333,7 @@ class _SalesRankingProdutosFaturamentoPageState
     unawaited(
       _sessionService.persistRankingProdutosFaturamentoFilters(nextFilters),
     );
-    unawaited(_reload());
+    unawaited(_loadSelectedFilters());
   }
 
   Future<void> _openFiltersSheet() async {

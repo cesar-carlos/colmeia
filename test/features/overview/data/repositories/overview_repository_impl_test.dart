@@ -165,6 +165,42 @@ void main() {
       },
     );
 
+    test('Home refresh should preserve the unrelated daily cache', () async {
+      resolveTargets(1);
+      final facts = _MockFactsStore();
+      when(
+        () => facts.removeMatchingFactKind(
+          userId: 'u',
+          factKind: any(named: 'factKind'),
+        ),
+      ).thenAnswer((_) async {});
+      when(() => batchAgentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+        (_) async => Success(_batchResult(commandCount: 2)),
+      );
+
+      final result = await makeRepository(factsStore: facts).loadOverview(
+        userId: 'u',
+        sectionRequest: OverviewSectionRequest.home,
+        policy: OverviewLoadPolicy.forceRefresh,
+      );
+
+      expect(result.isSuccess(), isTrue);
+      verify(
+        () => facts.removeMatchingFactKind(
+          userId: 'u',
+          factKind: AgentQueryFactKind.monthlyParcels,
+        ),
+      ).called(1);
+      verifyNoMoreInteractions(facts);
+      final request =
+          verify(
+                () => batchAgentQueriesRepository.executeSqlBatch(captureAny()),
+              ).captured.single
+              as AgentSqlExecuteBatchRequest;
+      expect(request.skipTransportCache, isTrue);
+      expect(request.commands, hasLength(2));
+    });
+
     test('a successful empty home report still means zero sales', () async {
       resolveTargets(1);
       when(() => batchAgentQueriesRepository.executeSqlBatch(any())).thenAnswer(
