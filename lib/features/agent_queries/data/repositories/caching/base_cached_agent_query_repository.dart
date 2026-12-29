@@ -138,7 +138,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     final Map<String, AppResult<List<Row>>> prefetchedNetworkResults;
     if (needNetworkBucketIds.isEmpty) {
       prefetchedNetworkResults = <String, AppResult<List<Row>>>{};
-    } else if (_strategy.supportsRangeCoalesce) {
+    } else if (_strategy.rangeBucketId != null) {
       prefetchedNetworkResults =
           await _loadNetworkBucketsPreferringContiguousCoalesce(
             userId: userId,
@@ -408,16 +408,14 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       };
     }
 
-    final results = <String, AppResult<List<Row>>>{};
-    for (final bucketId in needNetworkBucketIds) {
-      final bucketRows = _strategy.selectRowsForBucket(
-        rows: rows,
-        bucketId: bucketId,
-        rangeFilter: rangeFilter,
-      );
-      results[bucketId] = Success<List<Row>, AppFailure>(bucketRows);
-    }
-    return results;
+    final grouped = _strategy.groupRowsByBucket(
+      rows: rows,
+      bucketIds: needNetworkBucketIds,
+    );
+    return {
+      for (final entry in grouped.entries)
+        entry.key: Success<List<Row>, AppFailure>(entry.value),
+    };
   }
 
   @override

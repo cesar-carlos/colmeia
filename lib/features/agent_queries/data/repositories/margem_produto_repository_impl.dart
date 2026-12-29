@@ -160,27 +160,14 @@ class MargemProdutoRepositoryImpl
     if (first.isError() || !emptyRawPayload) {
       return first;
     }
-    if (cancelScope?.isCancelled ?? false) {
-      return const Failure<MargemProdutoPageResult, AppFailure>(
-        OperationCancelledFailure(),
-      );
-    }
 
-    AppLogger.info(
-      'Retrying empty unary success for $_operation',
-      context: <String, Object?>{
-        'operation': _operation,
-        'agentId': trimmedAgentId,
-        'retryDelayMs': emptySuccessRetryDelay.inMilliseconds,
-      },
+    final second = await AgentSqlRepositoryExecution.retryEmptySuccess(
+      executeOnce: executeOnce,
+      delay: emptySuccessRetryDelay,
+      operation: _operation,
+      agentId: trimmedAgentId,
+      cancelScope: cancelScope,
     );
-    await Future<void>.delayed(emptySuccessRetryDelay);
-    if (cancelScope?.isCancelled ?? false) {
-      return const Failure<MargemProdutoPageResult, AppFailure>(
-        OperationCancelledFailure(),
-      );
-    }
-    final second = await executeOnce();
     if (second.isError() || !emptyRawPayload) {
       return second;
     }

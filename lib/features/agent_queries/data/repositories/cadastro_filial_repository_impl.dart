@@ -79,6 +79,9 @@ class CadastroFilialRepositoryImpl
       required bool useSimpleQuery,
       int? simpleMaxRows,
     }) {
+      if (useSimpleQuery && (cancelScope?.isCancelled ?? false)) {
+        return Future.value(const Failure(OperationCancelledFailure()));
+      }
       emptyRawPayload = false;
       final projection = CadastroFilialSql.projectionFor(filter);
       final resolvedSimpleMaxRows = simpleMaxRows ?? filter.pageSize;
@@ -158,16 +161,13 @@ class CadastroFilialRepositoryImpl
       return first;
     }
 
-    AppLogger.info(
-      'Retrying empty unary success for $_operation',
-      context: <String, Object?>{
-        'operation': _operation,
-        'agentId': trimmedAgentId,
-        'retryDelayMs': emptySuccessRetryDelay.inMilliseconds,
-      },
+    final second = await AgentSqlRepositoryExecution.retryEmptySuccess(
+      executeOnce: () => executeOnce(useSimpleQuery: false),
+      delay: emptySuccessRetryDelay,
+      operation: _operation,
+      agentId: trimmedAgentId,
+      cancelScope: cancelScope,
     );
-    await Future<void>.delayed(emptySuccessRetryDelay);
-    final second = await executeOnce(useSimpleQuery: false);
     if (second.isError() || !emptyRawPayload) {
       return second;
     }

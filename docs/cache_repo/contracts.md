@@ -47,10 +47,11 @@ remain until matching eviction or session cleanup.
 
 [`AgentQueryCacheStrategy`](../../lib/features/agent_queries/domain/cache/agent_query_cache_strategy.dart)
 owns bucket planning, closure, filter slicing, scope keys and row serialization.
-It declares `supportsRangeCoalesce`, `networkCoalesceFilter` and
-`selectRowsForBucket` so the decorator can reduce round trips without changing
-aggregate semantics. Do not coalesce or split a period aggregate unless the
-strategy supports it.
+Strategies with a `rangeBucketId` selector can use `networkCoalesceFilter` to
+load consecutive days or months together. The decorator and overview writer
+use `groupRowsByBucket` to scan each response once, keep row order within
+each requested bucket and retain empty buckets for refresh invalidation.
+Period aggregates without a selector still require separate queries.
 
 [`AgentQueryBucketPlan`](../../lib/features/agent_queries/domain/cache/agent_query_bucket_plan.dart)
 contains `allBucketIdsInRange`, `closedBucketIds`, `openBucketIds` and

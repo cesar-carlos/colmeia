@@ -76,6 +76,38 @@ void main() {
     );
   });
 
+  test(
+    'overview scans daily rows once and stores only requested closed days',
+    () async {
+      final rows = CountingRows([
+        for (final day in [7, 1, 8, 3, 7])
+          ResumoTotalDiarioVendasRow(
+            codEmpresa: 1,
+            codFilial: 1,
+            dataVenda: DateTime(2026, 4, day, 14),
+            qtdVendas: 1,
+            valorTotalDiarioVenda: 50,
+          ),
+      ]);
+      await persister.persistRows(
+        userId: 'user-1',
+        agentId: 'agent-1',
+        daily: (
+          filter: ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: DateTime(2026, 4, 2),
+            dataVendaFim: clock,
+          ),
+          rows: rows,
+        ),
+      );
+      expect(rows.reads, rows.length);
+      expect(
+        memory.writes.where((key) => key.contains(':dailySales:')),
+        unorderedEquals([endsWith('2026-04-03'), endsWith('2026-04-07')]),
+      );
+    },
+  );
+
   test('should write closed day buckets only', () async {
     final filter = ResumoTotalDiarioVendasFilter(
       dataVendaInicio: DateTime(2026, 4),

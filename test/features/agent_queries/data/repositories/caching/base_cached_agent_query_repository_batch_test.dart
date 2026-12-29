@@ -33,6 +33,7 @@ class _MockAgentQueriesRepository extends Mock
     implements AgentQueriesRepository {}
 
 class _CountingDelegate implements ResumoTotalDiarioVendasRepository {
+  List<ResumoTotalDiarioVendasRow>? rangeRows;
   int loadCount = 0;
   ResumoTotalDiarioVendasFilter? lastFilter;
 
@@ -50,6 +51,7 @@ class _CountingDelegate implements ResumoTotalDiarioVendasRepository {
   }) async {
     loadCount++;
     lastFilter = filter;
+    if (rangeRows case final rows?) return Success(rows);
     final days = CalendarBucketClosure.daysInRange(
       start: filter.dataVendaInicio,
       end: filter.dataVendaFim,
@@ -121,6 +123,37 @@ void main() {
       clock: () => clock,
       useExecuteBatchForBuckets: true,
     );
+  });
+
+  test('365 daily buckets read each of 5000 range rows once', () async {
+    final rows = CountingRows([
+      for (var i = 0; i < 5000; i++)
+        ResumoTotalDiarioVendasRow(
+          codEmpresa: 1,
+          codFilial: i ~/ 365 + 1,
+          dataVenda: DateTime(2025, 1, 365 - i % 365, 23, 59),
+          qtdVendas: i,
+          valorTotalDiarioVenda: 1,
+        ),
+    ]);
+    delegate.rangeRows = rows;
+    final result = await cachingRepo.load(
+      userId: 'u1',
+      agentId: 'a1',
+      filter: ResumoTotalDiarioVendasFilter(
+        dataVendaInicio: DateTime(2025),
+        dataVendaFim: DateTime(2025, 12, 31),
+      ),
+      cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+    );
+    final loaded = result.getOrThrow();
+    expect(delegate.loadCount, 1);
+    expect(rows.reads, 5000);
+    expect(loaded, hasLength(5000));
+    expect(loaded.map((row) => row.qtdVendas), [
+      for (var day = 364; day >= 0; day--)
+        for (var i = day; i < 5000; i += 365) i,
+    ]);
   });
 
   test(

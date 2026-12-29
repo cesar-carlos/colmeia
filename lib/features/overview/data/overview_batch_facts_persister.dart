@@ -63,12 +63,12 @@ final class OverviewBatchFactsPersister {
         clock: clock,
         policy: cachePolicy,
       );
-      for (final bucketId in plan.closedBucketIds) {
-        final bucketRows = strategy.selectRowsForBucket(
-          rows: rows,
-          bucketId: bucketId,
-          rangeFilter: filter,
-        );
+      final grouped = strategy.groupRowsByBucket(
+        rows: rows,
+        bucketIds: plan.closedBucketIds,
+      );
+      for (final MapEntry(key: bucketId, value: bucketRows)
+          in grouped.entries) {
         if (bucketRows.isEmpty && !refresh) continue;
         final key = strategy.storageKey(
           userId: userId,

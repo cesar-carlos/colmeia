@@ -49,10 +49,9 @@ abstract final class CalendarBucketClosure {
   }
 
   static String dayBucketId(DateTime day) {
-    final d = startOfDay(day);
-    final m = d.month.toString().padLeft(2, '0');
-    final dayNum = d.day.toString().padLeft(2, '0');
-    return '${d.year}-$m-$dayNum';
+    final m = day.month.toString().padLeft(2, '0');
+    final dayNum = day.day.toString().padLeft(2, '0');
+    return '${day.year}-$m-$dayNum';
   }
 
   static String monthBucketId({required int year, required int month}) {

@@ -75,19 +75,7 @@ final class ResumoParcelasDiaSemanaCacheStrategy
   }
 
   @override
-  bool get supportsRangeCoalesce => false;
-
-  @override
-  List<ResumoParcelasDiaSemanaRow> selectRowsForBucket({
-    required List<ResumoParcelasDiaSemanaRow> rows,
-    required String bucketId,
-    required ResumoParcelasDiaSemanaFilter rangeFilter,
-  }) {
-    throw UnsupportedError(
-      'Range coalesce is not supported for '
-      'resumo_parcelas_dia_semana buckets (bucketId=$bucketId).',
-    );
-  }
+  String Function(ResumoParcelasDiaSemanaRow row)? get rangeBucketId => null;
 
   @override
   ResumoParcelasDiaSemanaFilter networkCoalesceFilter({

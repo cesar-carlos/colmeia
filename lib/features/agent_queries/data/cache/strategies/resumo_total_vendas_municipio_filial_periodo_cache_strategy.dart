@@ -72,20 +72,8 @@ final class ResumoTotalVendasMunicipioFilialPeriodoCacheStrategy
   }
 
   @override
-  bool get supportsRangeCoalesce => false;
-
-  @override
-  List<ResumoTotalVendasMunicipioFilialPeriodoRow> selectRowsForBucket({
-    required List<ResumoTotalVendasMunicipioFilialPeriodoRow> rows,
-    required String bucketId,
-    required ResumoTotalVendasMunicipioFilialPeriodoFilter rangeFilter,
-  }) {
-    throw UnsupportedError(
-      'Range coalesce is not supported for period-range '
-      'resumo_total_vendas_municipio_filial_periodo buckets '
-      '(bucketId=$bucketId).',
-    );
-  }
+  String Function(ResumoTotalVendasMunicipioFilialPeriodoRow row)?
+  get rangeBucketId => null;
 
   @override
   ResumoTotalVendasMunicipioFilialPeriodoFilter networkCoalesceFilter({

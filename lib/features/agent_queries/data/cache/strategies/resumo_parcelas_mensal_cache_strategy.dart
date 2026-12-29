@@ -74,22 +74,9 @@ final class ResumoParcelasMensalCacheStrategy
   }
 
   @override
-  bool get supportsRangeCoalesce => true;
-
-  @override
-  List<ResumoParcelasMensalRow> selectRowsForBucket({
-    required List<ResumoParcelasMensalRow> rows,
-    required String bucketId,
-    required ResumoParcelasMensalFilter rangeFilter,
-  }) {
-    final parsed = CalendarBucketClosure.parseMonthBucketId(bucketId);
-    if (parsed == null) {
-      return const <ResumoParcelasMensalRow>[];
-    }
-    return rows
-        .where((row) => row.ano == parsed.year && row.mes == parsed.month)
-        .toList(growable: false);
-  }
+  String Function(ResumoParcelasMensalRow row) get rangeBucketId =>
+      (row) =>
+          CalendarBucketClosure.monthBucketId(year: row.ano, month: row.mes);
 
   @override
   ResumoParcelasMensalFilter networkCoalesceFilter({

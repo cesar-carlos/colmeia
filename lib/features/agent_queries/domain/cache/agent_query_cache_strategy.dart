@@ -25,21 +25,9 @@ abstract interface class AgentQueryCacheStrategy<Filter, Row> {
     required String bucketId,
   });
 
-  /// Whether one network load of the full range filter can be split into
-  /// per-bucket payloads via [selectRowsForBucket].
-  ///
-  /// When false, multi-bucket network fills must use per-bucket loads (batch
-  /// or unary) instead of a single range query.
-  bool get supportsRangeCoalesce;
-
-  /// Rows from a range load that belong to [bucketId].
-  ///
-  /// Only called when [supportsRangeCoalesce] is true.
-  List<Row> selectRowsForBucket({
-    required List<Row> rows,
-    required String bucketId,
-    required Filter rangeFilter,
-  });
+  /// Identifies the calendar bucket of a range row. Null for aggregates
+  /// that must be queried separately for each period.
+  String Function(Row row)? get rangeBucketId;
 
   /// Filter used for a coalesced network load of [needNetworkBucketIds].
   ///
@@ -65,4 +53,25 @@ abstract interface class AgentQueryCacheStrategy<Filter, Row> {
   });
 
   bool isBucketClosed({required String bucketId, required DateTime clock});
+}
+
+extension AgentQueryRangeGrouping<Filter, Row>
+    on AgentQueryCacheStrategy<Filter, Row> {
+  /// Split one response in input order. Empty buckets are significant for
+  /// refreshes, and unsolicited buckets must never become cached facts.
+  Map<String, List<Row>> groupRowsByBucket({
+    required List<Row> rows,
+    required List<String> bucketIds,
+  }) {
+    final keyOf = rangeBucketId;
+    if (keyOf == null) {
+      throw UnsupportedError('Range coalescing is not supported for $queryKey');
+    }
+    final grouped = {for (final id in bucketIds) id: <Row>[]};
+    if (grouped.isEmpty) return grouped;
+    for (final row in rows) {
+      grouped[keyOf(row)]?.add(row);
+    }
+    return grouped;
+  }
 }

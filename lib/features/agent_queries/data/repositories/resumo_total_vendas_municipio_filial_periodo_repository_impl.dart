@@ -144,16 +144,13 @@ class ResumoTotalVendasMunicipioFilialPeriodoRepositoryImpl
       return first;
     }
 
-    AppLogger.info(
-      'Retrying empty unary success for $_operation',
-      context: <String, Object?>{
-        'operation': _operation,
-        'agentId': trimmedAgentId,
-        'retryDelayMs': emptySuccessRetryDelay.inMilliseconds,
-      },
+    return AgentSqlRepositoryExecution.retryEmptySuccess(
+      executeOnce: executeOnce,
+      delay: emptySuccessRetryDelay,
+      operation: _operation,
+      agentId: trimmedAgentId,
+      cancelScope: cancelScope,
     );
-    await Future<void>.delayed(emptySuccessRetryDelay);
-    return executeOnce();
   }
 
   AgentQueryLoadedRows<ResumoTotalVendasMunicipioFilialPeriodoRow>

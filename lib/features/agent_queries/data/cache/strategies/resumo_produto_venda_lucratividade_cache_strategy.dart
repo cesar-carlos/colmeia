@@ -68,19 +68,8 @@ final class ResumoProdutoVendaLucratividadeCacheStrategy
   }
 
   @override
-  bool get supportsRangeCoalesce => false;
-
-  @override
-  List<ResumoProdutoVendaLucratividadeRow> selectRowsForBucket({
-    required List<ResumoProdutoVendaLucratividadeRow> rows,
-    required String bucketId,
-    required ResumoProdutoVendaLucratividadeFilter rangeFilter,
-  }) {
-    throw UnsupportedError(
-      'Range coalesce is not supported for period-range '
-      'resumo_produto_venda_lucratividade buckets (bucketId=$bucketId).',
-    );
-  }
+  String Function(ResumoProdutoVendaLucratividadeRow row)? get rangeBucketId =>
+      null;
 
   @override
   ResumoProdutoVendaLucratividadeFilter networkCoalesceFilter({

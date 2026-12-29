@@ -38,6 +38,35 @@ abstract final class AgentSqlRepositoryExecution {
     );
   }
 
+  /// Called only after the report has determined that an empty result can
+  /// be retried. Cancellation must not turn into a successful empty load.
+  static Future<AppResult<T>> retryEmptySuccess<T extends Object>({
+    required Future<AppResult<T>> Function() executeOnce,
+    required Duration delay,
+    required String operation,
+    required String agentId,
+    required AgentQueriesCancelScope? cancelScope,
+  }) async {
+    if (cancelScope?.isCancelled ?? false) {
+      return Failure<T, AppFailure>(const OperationCancelledFailure());
+    }
+    AppLogger.info(
+      'Retrying empty unary success for $operation',
+      context: <String, Object?>{
+        'operation': operation,
+        'agentId': agentId,
+        'retryDelayMs': delay.inMilliseconds,
+      },
+    );
+    if (cancelScope == null) {
+      await Future<void>.delayed(delay);
+    } else if (!await cancelScope.waitForRetry(delay) ||
+        cancelScope.isCancelled) {
+      return Failure<T, AppFailure>(const OperationCancelledFailure());
+    }
+    return executeOnce();
+  }
+
   static Future<AppResult<T>> execute<T extends Object>({
     required AgentQueriesRepository agentQueriesRepository,
     required AgentSqlExecuteRequest request,

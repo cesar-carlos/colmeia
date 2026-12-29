@@ -87,27 +87,8 @@ final class ResumoTotalDiarioVendasCacheStrategy
   }
 
   @override
-  bool get supportsRangeCoalesce => true;
-
-  @override
-  List<ResumoTotalDiarioVendasRow> selectRowsForBucket({
-    required List<ResumoTotalDiarioVendasRow> rows,
-    required String bucketId,
-    required ResumoTotalDiarioVendasFilter rangeFilter,
-  }) {
-    final day = CalendarBucketClosure.parseDayBucketId(bucketId);
-    if (day == null) {
-      return const <ResumoTotalDiarioVendasRow>[];
-    }
-    return rows
-        .where(
-          (row) =>
-              row.dataVenda.year == day.year &&
-              row.dataVenda.month == day.month &&
-              row.dataVenda.day == day.day,
-        )
-        .toList(growable: false);
-  }
+  String Function(ResumoTotalDiarioVendasRow row) get rangeBucketId =>
+      (row) => CalendarBucketClosure.dayBucketId(row.dataVenda);
 
   @override
   ResumoTotalDiarioVendasFilter networkCoalesceFilter({

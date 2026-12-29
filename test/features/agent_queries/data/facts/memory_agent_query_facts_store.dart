@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
@@ -46,3 +48,25 @@ final class MemoryAppCacheStore implements AppCacheStore {
 
 AgentQueryFactsStore memoryAgentQueryFactsStore() =>
     HiveAgentQueryFactsStore(MemoryAppCacheStore());
+
+/// Counts accesses to the original range result, excluding grouped copies.
+class CountingRows<T> extends ListBase<T> {
+  CountingRows(this._rows);
+  final List<T> _rows;
+  int reads = 0;
+
+  @override
+  int get length => _rows.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('read-only');
+
+  @override
+  T operator [](int index) {
+    reads++;
+    return _rows[index];
+  }
+
+  @override
+  void operator []=(int index, T value) => throw UnsupportedError('read-only');
+}

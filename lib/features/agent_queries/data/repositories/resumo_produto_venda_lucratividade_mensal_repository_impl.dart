@@ -1,7 +1,6 @@
 import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
-import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_sql_local_date.dart';
 import 'package:colmeia/features/agent_queries/data/models/resumo_produto_venda_lucratividade_mensal_row_model.dart';
@@ -182,16 +181,13 @@ class ResumoProdutoVendaLucratividadeMensalRepositoryImpl
       return first;
     }
 
-    AppLogger.info(
-      'Retrying empty unary success for $_operation',
-      context: <String, Object?>{
-        'operation': _operation,
-        'agentId': agentId.trim(),
-        'retryDelayMs': emptySuccessRetryDelay.inMilliseconds,
-      },
+    return AgentSqlRepositoryExecution.retryEmptySuccess(
+      executeOnce: executeOnce,
+      delay: emptySuccessRetryDelay,
+      operation: _operation,
+      agentId: agentId.trim(),
+      cancelScope: cancelScope,
     );
-    await Future<void>.delayed(emptySuccessRetryDelay);
-    return executeOnce();
   }
 
   static int _compareRows(
