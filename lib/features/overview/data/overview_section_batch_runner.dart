@@ -236,9 +236,7 @@ final class OverviewSectionBatchRunner {
     required AgentSqlBatchExecutionResult execution,
     required OverviewSectionBatchCommandIndexes indexes,
   }) {
-    final byIndex = <int, AgentSqlBatchExecutionItem>{
-      for (final item in execution.items) item.index: item,
-    };
+    final byIndex = execution.indexByCommand();
 
     final monthly = OverviewSqlBatchItemRowsMapper.mapRowsForOptionalIndex(
       byIndex,

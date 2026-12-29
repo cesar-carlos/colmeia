@@ -284,6 +284,13 @@ class AgentQueriesRepositoryImpl implements AgentQueriesRepository {
         );
       }
       cancelScope?.diagnostics?.addDuration('decode', parseClock.elapsed);
+      if (result
+          .indexByCommand(expectedCount: request.commands.length)
+          .isEmpty) {
+        throw const FormatException(
+          'Invalid SQL batch command indexes or count',
+        );
+      }
       if (result.items.any((item) => item.rows.isNotEmpty)) {
         cancelScope?.diagnostics?.mark('first_rows');
       }

@@ -1,4 +1,5 @@
 import 'package:colmeia/core/config/app_environment.dart';
+import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
@@ -14,6 +15,7 @@ import 'package:colmeia/features/agent_queries/domain/entities/resumo_produto_ve
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/resumo_produto_venda_lucratividade_mensal_repository.dart';
+import 'package:result_dart/result_dart.dart';
 
 /// Monthly product profitability (`ResumoProdutoVendaLucratividadeMensal`).
 ///
@@ -73,7 +75,12 @@ class ResumoProdutoVendaLucratividadeMensalRepositoryImpl
     );
 
     Future<AppResult<List<ResumoProdutoVendaLucratividadeMensalRow>>>
-    executeOnce() {
+    executeOnce() async {
+      if (cancelScope?.isCancelled ?? false) {
+        return const Failure(OperationCancelledFailure());
+      }
+      const maxRows = AgentQueriesBoundedResultMaxRows
+          .resumoProdutoVendaLucratividadeMensal;
       final request = AgentSqlExecuteRequest(
         agentId: agentId,
         requestingUserId: userId,
@@ -91,8 +98,7 @@ class ResumoProdutoVendaLucratividadeMensalRepositoryImpl
         },
         executeOptions: AgentSqlExecuteOptions(
           executionMode: AgentSqlExecutionMode.preserve,
-          maxRows: AgentQueriesBoundedResultMaxRows
-              .resumoProdutoVendaLucratividadeMensal,
+          maxRows: maxRows,
           sqlTimeoutMs: effectiveSqlMs,
           preferDbStreaming: false,
         ),
@@ -106,19 +112,64 @@ class ResumoProdutoVendaLucratividadeMensalRepositoryImpl
         allowScheduledSnapshot: true,
       );
 
-      return AgentSqlRepositoryExecution.execute<
-        List<ResumoProdutoVendaLucratividadeMensalRow>
-      >(
-        agentQueriesRepository: _agentQueriesRepository,
-        request: request,
+      final result = await _agentQueriesRepository.executeSql(
+        request,
+        cancelScope: cancelScope,
+      );
+      final execution = result.getOrNull();
+      if (execution == null) return Failure(result.exceptionOrNull()!);
+      if (cancelScope?.isCancelled ?? false) {
+        return const Failure(OperationCancelledFailure());
+      }
+
+      // Only whole month boundaries preserve the SQL grouping. Never merge
+      // the capped rows themselves or accept a partial retry.
+      if (execution.rows.length == maxRows && execution.rowCount == maxRows) {
+        final start = filter.dataVendaInicio;
+        final end = filter.dataVendaFim;
+        final months =
+            (end.year - start.year) * 12 + end.month - start.month + 1;
+        if (months > 1) {
+          final split = DateTime(start.year, start.month + months ~/ 2);
+          final merged = <ResumoProdutoVendaLucratividadeMensalRow>[];
+          for (final (from, through) in [
+            (start, DateTime(split.year, split.month, 0)),
+            (split, end),
+          ]) {
+            final part = await loadAll(
+              userId: userId,
+              agentId: agentId,
+              filter: ResumoProdutoVendaLucratividadeMensalFilter(
+                dataVendaInicio: from,
+                dataVendaFim: through,
+                origem: filter.origem,
+              ),
+              clientToken: clientToken,
+              bridgeTimeoutMs: bridgeTimeoutMs,
+              hubPresenceOnlineAgentIdsSnapshot:
+                  hubPresenceOnlineAgentIdsSnapshot,
+              hubConnectedFromApprovedCatalogRow:
+                  hubConnectedFromApprovedCatalogRow,
+              cancelScope: cancelScope,
+            );
+            if (part.isError()) return part;
+            merged.addAll(part.getOrThrow());
+          }
+          // The first response already proved at least maxRows rows exist.
+          if (merged.length >= maxRows) {
+            merged.sort(_compareRows);
+            return Success(merged);
+          }
+        }
+      }
+
+      return AgentSqlRepositoryExecution.mapExecutionResult(
+        execution,
         operation: _operation,
         agentId: agentId.trim(),
         unexpectedRowsLogMessage: 'Unexpected row shape for $_operation',
-        mapExecution: (executionResult) => _mapExecution(
-          executionResult,
-          agentId: agentId.trim(),
-        ),
-        cancelScope: cancelScope,
+        maxRows: maxRows,
+        mapExecution: _mapExecution,
       );
     }
 
@@ -143,29 +194,21 @@ class ResumoProdutoVendaLucratividadeMensalRepositoryImpl
     return executeOnce();
   }
 
+  static int _compareRows(
+    ResumoProdutoVendaLucratividadeMensalRow left,
+    ResumoProdutoVendaLucratividadeMensalRow right,
+  ) {
+    final company = left.codEmpresa.compareTo(right.codEmpresa);
+    if (company != 0) return company;
+    final branch = left.codFilial.compareTo(right.codFilial);
+    if (branch != 0) return branch;
+    final year = left.ano.compareTo(right.ano);
+    return year != 0 ? year : left.mes.compareTo(right.mes);
+  }
+
   List<ResumoProdutoVendaLucratividadeMensalRow> _mapExecution(
-    AgentSqlExecutionResult executionResult, {
-    required String agentId,
-  }) {
-    if (executionResult.rows.isEmpty) {
-      return const <ResumoProdutoVendaLucratividadeMensalRow>[];
-    }
-
-    if (executionResult.rows.length >=
-        AgentQueriesBoundedResultMaxRows
-            .resumoProdutoVendaLucratividadeMensal) {
-      AppLogger.warning(
-        'Agent row count reached max_rows cap (possible truncation)',
-        context: <String, Object?>{
-          'operation': _operation,
-          'agentId': agentId,
-          'rowCount': executionResult.rows.length,
-          'maxRows': AgentQueriesBoundedResultMaxRows
-              .resumoProdutoVendaLucratividadeMensal,
-        },
-      );
-    }
-
+    AgentSqlExecutionResult executionResult,
+  ) {
     return executionResult.rows
         .map(
           (row) => ResumoProdutoVendaLucratividadeMensalRowModel.fromMap(

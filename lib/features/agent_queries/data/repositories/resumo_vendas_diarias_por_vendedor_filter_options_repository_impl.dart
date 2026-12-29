@@ -265,9 +265,7 @@ class ResumoVendasDiariasPorVendedorFilterOptionsRepositoryImpl
     AgentSqlBatchExecutionResult execution, {
     required String agentId,
   }) {
-    final byIndex = <int, AgentSqlBatchExecutionItem>{
-      for (final item in execution.items) item.index: item,
-    };
+    final byIndex = execution.indexByCommand();
 
     final vendedorMapped =
         AgentSqlBatchItemRowsMapper.mapRowsForIndex<

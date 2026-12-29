@@ -29,8 +29,12 @@ abstract interface class AgentQueryFactsStore {
     required int schemaVersion,
   });
 
-  /// Applies writes in order, updating retention once per affected user.
-  Future<void> writePayloads(List<AgentQueryFactWrite> writes);
+  /// Removes stale keys before writing fresh facts in the same mutation.
+  /// Updates retention once per affected user.
+  Future<void> writePayloads(
+    List<AgentQueryFactWrite> writes, {
+    Set<String> removeKeys = const {},
+  });
 
   Future<void> removeKey(String storageKey);
 

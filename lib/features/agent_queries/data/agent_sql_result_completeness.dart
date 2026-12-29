@@ -11,18 +11,13 @@ abstract final class AgentSqlResultCompleteness {
     required int? maxRows,
   }) {
     if (commandCount == 0 ||
-        result.totalCommands != commandCount ||
         result.successfulCommands != commandCount ||
         result.failedCommands != 0 ||
-        result.items.length != commandCount) {
+        result.indexByCommand(expectedCount: commandCount).isEmpty) {
       return false;
     }
-    final seen = <int>{};
     for (final item in result.items) {
       if (!item.ok ||
-          item.index < 0 ||
-          item.index >= commandCount ||
-          !seen.add(item.index) ||
           item.rowCount != item.rows.length ||
           (maxRows != null && item.rows.length >= maxRows)) {
         return false;

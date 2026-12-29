@@ -133,9 +133,7 @@ class GrupoMarcaProdutoOptionsRepositoryImpl
   AppResult<GrupoMarcaProdutoOptionsBatch> _mapBatch(
     AgentSqlBatchExecutionResult execution,
   ) {
-    final byIndex = <int, AgentSqlBatchExecutionItem>{
-      for (final item in execution.items) item.index: item,
-    };
+    final byIndex = execution.indexByCommand();
 
     final grupoMapped =
         AgentSqlBatchItemRowsMapper.mapRowsForIndex<GrupoProdutoOption>(

@@ -112,8 +112,8 @@ class ResumoProdutoVendaLucratividadeRepositoryImpl
         operation: _operation,
         agentId: agentId.trim(),
         unexpectedRowsLogMessage: 'Unexpected row shape for $_operation',
-        mapExecution: (executionResult) =>
-            _mapExecution(executionResult, agentId: agentId.trim()),
+        maxRows: request.executeOptions?.maxRows,
+        mapExecution: _mapExecution,
         cancelScope: cancelScope,
       );
     }
@@ -140,27 +140,8 @@ class ResumoProdutoVendaLucratividadeRepositoryImpl
   }
 
   List<ResumoProdutoVendaLucratividadeRow> _mapExecution(
-    AgentSqlExecutionResult executionResult, {
-    required String agentId,
-  }) {
-    if (executionResult.rows.isEmpty) {
-      return const <ResumoProdutoVendaLucratividadeRow>[];
-    }
-
-    if (executionResult.rows.length >=
-        AgentQueriesBoundedResultMaxRows.resumoProdutoVendaLucratividade) {
-      AppLogger.warning(
-        'Agent row count reached max_rows cap (possible truncation)',
-        context: <String, Object?>{
-          'operation': _operation,
-          'agentId': agentId,
-          'rowCount': executionResult.rows.length,
-          'maxRows':
-              AgentQueriesBoundedResultMaxRows.resumoProdutoVendaLucratividade,
-        },
-      );
-    }
-
+    AgentSqlExecutionResult executionResult,
+  ) {
     return executionResult.rows
         .map(
           (row) =>

@@ -405,9 +405,7 @@ class ProdutoVendidoTendenciaDeVendaMediaMovelRepositoryImpl
     required String agentId,
     required int sqlMaxRowsCap,
   }) {
-    final byIndex = <int, AgentSqlBatchExecutionItem>{
-      for (final item in execution.items) item.index: item,
-    };
+    final byIndex = execution.indexByCommand();
     final batchFailure =
         AgentSqlBatchItemRpcFailureMapper.firstFailureForIndicesOrNull(
           byIndex: byIndex,

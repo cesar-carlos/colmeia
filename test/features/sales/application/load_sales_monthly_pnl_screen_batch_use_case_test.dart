@@ -79,7 +79,7 @@ void main() {
     );
   });
 
-  void stubBothCharts({required int dailyRowCount}) {
+  void stubBothCharts({required int dailyRowCount, int monthlyRowCount = 1}) {
     when(
       () => repository.executeSqlBatch(
         any(),
@@ -92,11 +92,11 @@ void main() {
           successfulCommands: 2,
           failedCommands: 0,
           items: <AgentSqlBatchExecutionItem>[
-            const AgentSqlBatchExecutionItem(
+            AgentSqlBatchExecutionItem(
               index: 0,
               ok: true,
-              rowCount: 1,
-              rows: <Map<String, dynamic>>[
+              rowCount: monthlyRowCount,
+              rows: const <Map<String, dynamic>>[
                 <String, dynamic>{
                   'CodEmpresa': 1,
                   'CodFilial': 1,
@@ -131,6 +131,21 @@ void main() {
       ),
     );
   }
+
+  test(
+    'should keep daily totals when the monthly row count disagrees',
+    () async {
+      stubBothCharts(dailyRowCount: 1, monthlyRowCount: 2);
+      final result = await useCase(
+        userId: 'user-1',
+        agentId: 'agent-1',
+        anchor: const DashboardYearMonth(year: 2026, month: 7),
+      );
+      expect(result.monthlyLoadFailure, isA<UnknownFailure>());
+      expect(result.monthlyPoints, isEmpty);
+      expect(result.dailyLoadFailed, isFalse);
+    },
+  );
 
   test('executeSqlBatch once and maps both chart payloads', () async {
     stubBothCharts(dailyRowCount: 1);

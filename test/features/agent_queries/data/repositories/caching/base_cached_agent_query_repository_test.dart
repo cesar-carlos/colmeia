@@ -156,6 +156,51 @@ void main() {
       },
     );
 
+    for (final days in [1, 2]) {
+      test(
+        'should evict only refreshed empty days in a $days-day range',
+        () async {
+          final filter = ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: DateTime(2026, 6),
+            dataVendaFim: DateTime(2026, 6, days),
+          );
+          ResumoTotalDiarioVendasRow row(int day, int qty) =>
+              ResumoTotalDiarioVendasRow(
+                codEmpresa: 1,
+                codFilial: 1,
+                dataVenda: DateTime(2026, 6, day),
+                qtdVendas: qty,
+                valorTotalDiarioVenda: qty.toDouble(),
+              );
+          fakeDelegate.rows = [for (var i = 1; i <= days; i++) row(i, 99)];
+          await cachingRepo.load(userId: 'u1', agentId: 'a1', filter: filter);
+
+          fakeDelegate.rows = [if (days == 2) row(2, 7)];
+          final refreshed = await cachingRepo.load(
+            userId: 'u1',
+            agentId: 'a1',
+            filter: filter,
+            cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+          );
+          expect(refreshed.getOrThrow().map((r) => r.qtdVendas), [
+            if (days == 2) 7,
+          ]);
+
+          fakeDelegate.rows = [row(1, 3)];
+          final next = await cachingRepo.load(
+            userId: 'u1',
+            agentId: 'a1',
+            filter: filter,
+          );
+          expect(next.getOrThrow().map((r) => r.qtdVendas), [
+            3,
+            if (days == 2) 7,
+          ]);
+          expect(fakeDelegate.loadCount, 3);
+        },
+      );
+    }
+
     test('forceRefresh calls delegate even when store has data', () async {
       final filter = ResumoTotalDiarioVendasFilter(
         dataVendaInicio: DateTime(2026, 6),

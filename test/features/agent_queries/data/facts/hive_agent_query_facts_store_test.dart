@@ -49,6 +49,36 @@ void main() {
       expect(await store.readPayload(storageKey: otherDay), [3]);
     });
 
+    test(
+      'should remove obsolete facts before applying retention once',
+      () async {
+        final memory = MemoryAppCacheStore();
+        final store = HiveAgentQueryFactsStore(memory, maxEntriesPerUser: 2);
+        final prefix = AgentQueryFactsKeyPrefix.forUser('first');
+        final keep = '${prefix}b:dailySales:1';
+        final stale = '${prefix}a:dailySales:1';
+        final fresh = '${prefix}a:dailySales:2';
+        final index = '${prefix}__lru_v1';
+        await store.writePayloads([
+          (storageKey: keep, payload: [1], schemaVersion: 2),
+          (storageKey: stale, payload: [2], schemaVersion: 2),
+        ]);
+        memory.writes.clear();
+
+        await store.writePayloads(
+          [
+            (storageKey: fresh, payload: [3], schemaVersion: 2),
+          ],
+          removeKeys: {stale},
+        );
+
+        expect(memory.writes.where((key) => key == index), hasLength(1));
+        expect(jsonDecode((await memory.getString(index))!), [keep, fresh]);
+        expect(await store.readPayload(storageKey: keep), [1]);
+        expect(await store.readPayload(storageKey: stale), isNull);
+      },
+    );
+
     test('should index completed writes if a later payload fails and allow queued invalidation', () async {
       final memory = _TrackedCacheStore()..failAtWrite = 2;
       final store = HiveAgentQueryFactsStore(memory);

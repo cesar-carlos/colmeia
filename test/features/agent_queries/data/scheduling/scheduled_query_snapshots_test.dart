@@ -439,6 +439,44 @@ void main() {
         .thenAnswer((_) async => record);
   }
 
+  test('should reload a scheduled batch with duplicate slots', () async {
+    const batch = AgentSqlExecuteBatchRequest(
+      agentId: 'agent',
+      requestingUserId: 'user',
+      commands: [
+        AgentSqlExecuteBatchCommand(sql: 'SELECT 1'),
+        AgentSqlExecuteBatchCommand(sql: 'SELECT 2'),
+      ],
+    );
+    await seed(
+      queriesByKey: {
+        AgentQueriesRequestKey.buildBatch(batch): {
+          'kind': 'batch',
+          'items': List.filled(2, {
+            'index': 0,
+            'rows': response.rows,
+            'rowCount': 1,
+            'columns': <Object?>[],
+          }),
+        },
+      },
+    );
+    const fresh = AgentSqlBatchExecutionResult(
+      items: [
+        AgentSqlBatchExecutionItem(index: 1, ok: true, rows: [], rowCount: 0),
+        AgentSqlBatchExecutionItem(index: 0, ok: true, rows: [], rowCount: 0),
+      ],
+      totalCommands: 2,
+      successfulCommands: 2,
+      failedCommands: 0,
+    );
+    when(() => queries.executeSqlBatch(batch))
+        .thenAnswer((_) async => const Success(fresh));
+
+    expect((await repository.executeSqlBatch(batch)).getOrThrow(), same(fresh));
+    verify(() => queries.executeSqlBatch(batch)).called(1);
+  });
+
   test(
     'compatible snapshots avoid SQL after permission revalidation',
     () async {

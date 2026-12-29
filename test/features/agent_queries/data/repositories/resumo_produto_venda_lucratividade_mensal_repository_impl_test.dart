@@ -22,6 +22,22 @@ void main() {
   final periodStart = DateTime(2026);
   final periodEnd = DateTime(2026, 3, 31);
 
+  const validRow = <String, dynamic>{
+    'CodEmpresa': 1,
+    'CodFilial': 1,
+    'Ano': 2026,
+    'Mes': 7,
+    'AnoMes': '2026/07',
+    'QtdVendas': 10,
+    'QtdItensVendido': 10,
+    'ValorTotalCustoMedio': 100,
+    'CustoReposicao': 80,
+    'PontoEquilibrio': 0,
+    'ValorTotalItem': 200,
+  };
+  const limit =
+      AgentQueriesBoundedResultMaxRows.resumoProdutoVendaLucratividadeMensal;
+
   setUpAll(() {
     registerFallbackValue(
       const AgentSqlExecuteRequest(
@@ -37,6 +53,106 @@ void main() {
       agentQueriesRepository,
     );
   });
+
+  for (final (reason, count, declared) in [
+    ('the declared count differs', 1, 2),
+    ('the row limit is reached', limit, limit),
+  ]) {
+    test(
+      'should reject incomplete results when $reason',
+      () async {
+        when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
+          (_) async => Success(
+            AgentSqlExecutionResult(
+              rows: List.filled(count, validRow),
+              rowCount: declared,
+            ),
+          ),
+        );
+
+        final result = await repository.loadAll(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          filter: ResumoProdutoVendaLucratividadeMensalFilter(
+            dataVendaInicio: periodStart,
+            dataVendaFim: DateTime(2026, 1, 31),
+          ),
+        );
+
+        final failure = result.exceptionOrNull();
+        expect(failure, isA<UnknownFailure>());
+        expect(failure!.context['receivedRows'], count);
+        expect(failure.context['maxRows'], limit);
+        verify(() => agentQueriesRepository.executeSql(any())).called(1);
+      },
+    );
+  }
+
+  for (final shortRetry in [false, true]) {
+    test(
+      'should split a capped monthly report at a year boundary (short retry: $shortRetry)',
+      () async {
+        final ranges = <String>[];
+        when(() => agentQueriesRepository.executeSql(any())).thenAnswer((
+          invocation,
+        ) async {
+          final request =
+              invocation.positionalArguments.single as AgentSqlExecuteRequest;
+          final params = request.namedParams;
+          ranges.add(
+            [params['dataVendaInicio'], params['dataVendaFim']].join('/'),
+          );
+          expect(params['origem'], 'Venda');
+          expect(request.clientToken, 'token');
+          final firstMonth = ranges.length == 2;
+          final count = ranges.length == 1
+              ? limit
+              : shortRetry
+              ? 1
+              : limit ~/ 2 + 1;
+          final rows = List.generate(
+            count,
+            (i) => <String, dynamic>{
+              ...validRow,
+              'CodFilial': i + 1,
+              'Ano': firstMonth ? 2025 : 2026,
+              'Mes': firstMonth ? 12 : 1,
+              'AnoMes': firstMonth ? '2025/12' : '2026/01',
+            },
+          );
+          return Success(
+            AgentSqlExecutionResult(rows: rows, rowCount: rows.length),
+          );
+        });
+        final result = await repository.loadAll(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          clientToken: 'token',
+          filter: ResumoProdutoVendaLucratividadeMensalFilter(
+            dataVendaInicio: DateTime(2025, 12, 15),
+            dataVendaFim: DateTime(2026, 1, 20),
+            origem: 'Venda',
+          ),
+        );
+        expect(ranges, [
+          '2025-12-15/2026-01-20',
+          '2025-12-15/2025-12-31',
+          '2026-01-01/2026-01-20',
+        ]);
+        if (shortRetry) {
+          expect(result.exceptionOrNull(), isA<UnknownFailure>());
+        } else {
+          final rows = result.getOrThrow();
+          expect(rows, hasLength(limit + 2));
+          expect(rows.take(3).map((r) => (r.codFilial, r.anoMes)), [
+            (1, '2025/12'),
+            (1, '2026/01'),
+            (2, '2025/12'),
+          ]);
+        }
+      },
+    );
+  }
 
   test('returns validation failure when filter is invalid', () async {
     final result = await repository.loadAll(
@@ -91,19 +207,7 @@ void main() {
       return const Success<AgentSqlExecutionResult, AppFailure>(
         AgentSqlExecutionResult(
           rows: <Map<String, dynamic>>[
-            <String, dynamic>{
-              'CodEmpresa': 1,
-              'CodFilial': 1,
-              'Ano': 2026,
-              'Mes': 7,
-              'AnoMes': '2026/07',
-              'QtdVendas': 10,
-              'QtdItensVendido': 10,
-              'ValorTotalCustoMedio': 100,
-              'CustoReposicao': 80,
-              'PontoEquilibrio': 0,
-              'ValorTotalItem': 200,
-            },
+            validRow,
           ],
           rowCount: 1,
         ),

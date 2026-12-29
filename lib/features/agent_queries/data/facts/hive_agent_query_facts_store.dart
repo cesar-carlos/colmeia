@@ -138,12 +138,24 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   ]);
 
   @override
-  Future<void> writePayloads(List<AgentQueryFactWrite> writes) {
-    if (writes.isEmpty) return Future<void>.value();
+  Future<void> writePayloads(
+    List<AgentQueryFactWrite> writes, {
+    Set<String> removeKeys = const {},
+  }) {
+    if (writes.isEmpty && removeKeys.isEmpty) return Future<void>.value();
+    final removals = Set<String>.of(removeKeys);
     final pending = List<AgentQueryFactWrite>.of(writes, growable: false);
     return _mutate(() async {
       final writtenByUser = <String, List<String>>{};
+      final removedByUser = <String, Set<String>>{};
       try {
+        for (final key in removals) {
+          await _cacheStore.removeString(key);
+          final userId = _userIdFromStorageKey(key);
+          if (userId != null) {
+            (removedByUser[userId] ??= <String>{}).add(key);
+          }
+        }
         for (final write in pending) {
           final envelope = AgentQueryFactsEnvelope(
             schemaVersion: write.schemaVersion,
@@ -163,8 +175,12 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
         }
       } finally {
         // Even a failed batch must account for successfully stored payloads.
-        for (final entry in writtenByUser.entries) {
-          await _recordWritesAndEvict(entry.key, entry.value);
+        for (final userId in {...writtenByUser.keys, ...removedByUser.keys}) {
+          await _recordWritesAndEvict(
+            userId,
+            writtenByUser[userId] ?? const [],
+            removedByUser[userId] ?? const {},
+          );
         }
       }
     });
@@ -214,8 +230,15 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     await _removeFromLruIndex(userId: userId, matches: matches);
   });
 
-  Future<void> _recordWritesAndEvict(String userId, List<String> writes) async {
+  Future<void> _recordWritesAndEvict(
+    String userId,
+    List<String> writes,
+    Set<String> removals,
+  ) async {
     final orderedKeys = <String>{...await _readLruIndex(userId)};
+    final previousLength = orderedKeys.length;
+    orderedKeys.removeAll(removals);
+    if (writes.isEmpty && previousLength == orderedKeys.length) return;
     for (final key in writes) {
       orderedKeys
         ..remove(key)

@@ -217,8 +217,12 @@ abstract final class AgentSqlBridgeResponse {
       errorMessage = rawError.toString();
     }
 
+    final index = item['index'];
+    if (index is! int) {
+      throw const FormatException('Batch item requires an integer index');
+    }
     return AgentSqlBatchExecutionItem(
-      index: _readInt(item['index']) ?? 0,
+      index: index,
       ok: item['ok'] == true,
       rows: rows,
       rowCount: _readInt(item['row_count']) ?? rows.length,

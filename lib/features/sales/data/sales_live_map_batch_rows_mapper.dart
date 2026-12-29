@@ -18,9 +18,7 @@ abstract final class SalesLiveMapBatchRowsMapper {
     required AgentSqlBatchExecutionResult execution,
     required SalesLiveMapBatchCommandIndexes indexes,
   }) {
-    final byIndex = <int, AgentSqlBatchExecutionItem>{
-      for (final item in execution.items) item.index: item,
-    };
+    final byIndex = execution.indexByCommand();
     final catalog = mapCatalogExecution(
       execution: execution,
       catalogIndex: indexes.catalog,
@@ -53,9 +51,7 @@ abstract final class SalesLiveMapBatchRowsMapper {
     required AgentSqlBatchExecutionResult execution,
     required int catalogIndex,
   }) {
-    final byIndex = <int, AgentSqlBatchExecutionItem>{
-      for (final item in execution.items) item.index: item,
-    };
+    final byIndex = execution.indexByCommand();
     final item = byIndex[catalogIndex];
     if (item == null || !item.ok) {
       final failure = AgentSqlBatchItemRowsMapper.mapRowsForIndex(

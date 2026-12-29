@@ -172,8 +172,9 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
           !(cancelScope?.isCancelled ?? false)) {
         final items = (saved['items'] as List).map((e) {
           final m = e as Map;
+          final index = m['index'];
           return AgentSqlBatchExecutionItem(
-            index: m['index'] as int,
+            index: index is int ? index : -1,
             ok: true,
             rows: (m['rows'] as List)
                 .map((r) => Map<String, dynamic>.from(r as Map))
@@ -184,14 +185,19 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
                 .toList(),
           );
         }).toList();
-        return Success(
-          AgentSqlBatchExecutionResult(
-            items: items,
-            totalCommands: items.length,
-            successfulCommands: items.length,
-            failedCommands: 0,
-          ),
+        final batch = AgentSqlBatchExecutionResult(
+          items: items,
+          totalCommands: items.length,
+          successfulCommands: items.length,
+          failedCommands: 0,
         );
+        if (AgentSqlResultCompleteness.canCacheBatch(
+          batch,
+          commandCount: request.commands.length,
+          maxRows: request.options?.maxRows,
+        )) {
+          return Success(batch);
+        }
       }
     }
     final result = await _delegate.executeSqlBatch(

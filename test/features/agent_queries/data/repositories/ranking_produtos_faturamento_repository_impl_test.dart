@@ -28,6 +28,22 @@ void main() {
     quantidadeProdutos: 3,
   );
 
+  const validRow = <String, dynamic>{
+    'CodEmpresa': 1,
+    'CodFilial': 1,
+    'CodProduto': 100,
+    'NomeProduto': 'Produto A',
+    'CodUnidadeMedida': 'UN',
+    'CodGrupoProduto': 10,
+    'NomeGrupoProduto': 'Grupo',
+    'ValorVenda': 50.5,
+    'Posicao': 1,
+    'Percentual': 100.0,
+  };
+  final limit = RankingProdutosFaturamentoRepositoryImpl.maxRowsForFilter(
+    filterTop3,
+  );
+
   setUpAll(() {
     registerFallbackValue(
       const AgentSqlExecuteRequest(
@@ -43,6 +59,37 @@ void main() {
       agentQueriesRepository,
     );
   });
+
+  for (final (reason, count, declared) in [
+    ('the declared count differs', 1, 2),
+    ('the row limit is reached', limit, limit),
+  ]) {
+    test(
+      'should reject incomplete results when $reason',
+      () async {
+        when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
+          (_) async => Success(
+            AgentSqlExecutionResult(
+              rows: List.filled(count, validRow),
+              rowCount: declared,
+            ),
+          ),
+        );
+
+        final result = await repository.load(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          filter: filterTop3,
+        );
+
+        final failure = result.exceptionOrNull();
+        expect(failure, isA<UnknownFailure>());
+        expect(failure!.context['receivedRows'], count);
+        expect(failure.context['maxRows'], limit);
+        verify(() => agentQueriesRepository.executeSql(any())).called(1);
+      },
+    );
+  }
 
   test('returns validation failure when filter dates are invalid', () async {
     final result = await repository.load(
@@ -152,18 +199,7 @@ void main() {
       return const Success<AgentSqlExecutionResult, AppFailure>(
         AgentSqlExecutionResult(
           rows: <Map<String, dynamic>>[
-            <String, dynamic>{
-              'CodEmpresa': 1,
-              'CodFilial': 1,
-              'CodProduto': 100,
-              'NomeProduto': 'Produto A',
-              'CodUnidadeMedida': 'UN',
-              'CodGrupoProduto': 10,
-              'NomeGrupoProduto': 'Grupo',
-              'ValorVenda': 50.5,
-              'Posicao': 1,
-              'Percentual': 100.0,
-            },
+            validRow,
           ],
           rowCount: 1,
         ),

@@ -22,6 +22,19 @@ void main() {
   final periodStart = DateTime(2026, 3, 10);
   final periodEnd = DateTime(2026, 4, 8);
 
+  const validRow = <String, dynamic>{
+    'CodEmpresa': 1,
+    'CodFilial': 2,
+    'QtdVendas': 1,
+    'QtdItensVendido': 1,
+    'ValorTotalCustoMedio': 1,
+    'CustoReposicao': 1,
+    'PontoEquilibrio': 0,
+    'ValorTotalItem': 2,
+  };
+  const limit =
+      AgentQueriesBoundedResultMaxRows.resumoProdutoVendaLucratividade;
+
   setUpAll(() {
     registerFallbackValue(
       const AgentSqlExecuteRequest(
@@ -37,6 +50,40 @@ void main() {
       agentQueriesRepository,
     );
   });
+
+  for (final (reason, count, declared) in [
+    ('the declared count differs', 1, 2),
+    ('the row limit is reached', limit, limit),
+  ]) {
+    test(
+      'should reject incomplete results when $reason',
+      () async {
+        when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
+          (_) async => Success(
+            AgentSqlExecutionResult(
+              rows: List.filled(count, validRow),
+              rowCount: declared,
+            ),
+          ),
+        );
+
+        final result = await repository.loadAll(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          filter: ResumoProdutoVendaLucratividadeFilter(
+            dataVendaInicio: periodStart,
+            dataVendaFim: periodEnd,
+          ),
+        );
+
+        final failure = result.exceptionOrNull();
+        expect(failure, isA<UnknownFailure>());
+        expect(failure!.context['receivedRows'], count);
+        expect(failure.context['maxRows'], limit);
+        verify(() => agentQueriesRepository.executeSql(any())).called(1);
+      },
+    );
+  }
 
   test('returns validation failure when filter is invalid', () async {
     final result = await repository.loadAll(
@@ -99,16 +146,7 @@ void main() {
       (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
         AgentSqlExecutionResult(
           rows: <Map<String, dynamic>>[
-            <String, dynamic>{
-              'CodEmpresa': 1,
-              'CodFilial': 2,
-              'QtdVendas': 1,
-              'QtdItensVendido': 1,
-              'ValorTotalCustoMedio': 1,
-              'CustoReposicao': 1,
-              'PontoEquilibrio': 0,
-              'ValorTotalItem': 2,
-            },
+            validRow,
           ],
           rowCount: 1,
         ),

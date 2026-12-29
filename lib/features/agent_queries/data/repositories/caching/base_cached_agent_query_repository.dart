@@ -175,6 +175,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     }
 
     final writes = <AgentQueryFactWrite>[];
+    final removals = <String>{};
     final bucketResults = await _loadBucketsInWaves(
       bucketIds: plan.allBucketIdsInRange,
       loadBucket: (bucketId) => _loadBucket(
@@ -184,6 +185,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         bucketId: bucketId,
         cachePolicy: cachePolicy,
         writes: writes,
+        removals: removals,
         isClosed: closedBucketIds.contains(bucketId),
         prefetchedPayload:
             prefetchedPayloads[_strategy.storageKey(
@@ -205,8 +207,9 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       return const Failure(OperationCancelledFailure());
     }
 
-    if (writes.isNotEmpty && _canPersist(cacheGeneration, cancelScope)) {
-      await _factsStore.writePayloads(writes);
+    if ((writes.isNotEmpty || removals.isNotEmpty) &&
+        _canPersist(cacheGeneration, cancelScope)) {
+      await _factsStore.writePayloads(writes, removeKeys: removals);
       if (cancelScope?.isCancelled ?? false) {
         return const Failure(OperationCancelledFailure());
       }
@@ -632,9 +635,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         continue;
       }
 
-      final byIndex = <int, AgentSqlBatchExecutionItem>{
-        for (final item in execution.items) item.index: item,
-      };
+      final byIndex = execution.indexByCommand(expectedCount: commands.length);
 
       for (var i = 0; i < chunkBucketIds.length; i++) {
         final bucketId = bucketIdsByExecutionIndex[i]!;
@@ -664,6 +665,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     required String bucketId,
     required AgentQueryLoadPolicy cachePolicy,
     required List<AgentQueryFactWrite> writes,
+    required Set<String> removals,
     required bool isClosed,
     List<int>? prefetchedPayload,
     AppResult<List<Row>>? prefetchedNetworkResult,
@@ -723,16 +725,21 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     final rows = result.getOrNull();
     if (isClosed &&
         rows != null &&
-        rows.isNotEmpty &&
         ConsolidationCatalog.mayPersist(
           factKind: _strategy.factKind,
           writer: _strategy.queryKey,
         )) {
-      writes.add((
-        storageKey: storageKey,
-        payload: _strategy.encodePayload(rows),
-        schemaVersion: _strategy.schemaVersion,
-      ));
+      if (rows.isNotEmpty) {
+        writes.add((
+          storageKey: storageKey,
+          payload: _strategy.encodePayload(rows),
+          schemaVersion: _strategy.schemaVersion,
+        ));
+      } else if (cachePolicy == AgentQueryLoadPolicy.forceRefresh) {
+        // An empty success can be transient. Revalidate on the next load
+        // instead of serving an obsolete fact or persisting an empty one.
+        removals.add(storageKey);
+      }
     }
     return result;
   }

@@ -104,6 +104,49 @@ void main() {
     );
   }
 
+  for (final indexes in <String, List<num?>>{
+    'duplicate': [0, 0],
+    'negative': [-1, 1],
+    'out of range': [0, 2],
+    'missing item': [0],
+    'absent index': [null, 1],
+    'fractional': [0.5, 1],
+    'extra item': [0, 1, 2],
+  }.entries) {
+    test('should reject malformed batch indexes when ${indexes.key}', () async {
+      const request = AgentSqlExecuteBatchRequest(
+        agentId: 'agent-1',
+        clientToken: 'token-1',
+        commands: [
+          AgentSqlExecuteBatchCommand(sql: 'SELECT 1'),
+          AgentSqlExecuteBatchCommand(sql: 'SELECT 2'),
+        ],
+      );
+      when(() => remoteDataSource.postSqlExecuteBatch(any())).thenAnswer(
+        (_) async => {
+          'response': {
+            'success': true,
+            'item': {
+              'success': true,
+              'result': {
+                'items': [
+                  for (final index in indexes.value)
+                    {
+                      'index': ?index,
+                      'ok': true,
+                      'rows': <Object?>[],
+                    },
+                ],
+              },
+            },
+          },
+        },
+      );
+      final result = await repository.executeSqlBatch(request);
+      expect(result.exceptionOrNull(), isA<UnknownFailure>());
+    });
+  }
+
   test(
     'executeSqlBatch returns per-item failures as successful result',
     () async {

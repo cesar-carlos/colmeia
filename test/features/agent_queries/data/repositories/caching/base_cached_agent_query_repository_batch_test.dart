@@ -454,6 +454,129 @@ void main() {
     },
   );
 
+  for (final failed in [false, true]) {
+    test(
+      'should evict a stale fact only on empty batch success (failed: $failed)',
+      () async {
+        final filter = ResumoTotalDiarioVendasFilter(
+          dataVendaInicio: DateTime(2026, 6),
+          dataVendaFim: DateTime(2026, 6),
+        );
+        final key = strategy.storageKey(
+          userId: 'u1',
+          agentId: 'a1',
+          bucketId: '2026-06-01',
+          rangeFilter: filter,
+        );
+        await cachingRepo.factsStore.writePayload(
+          storageKey: key,
+          schemaVersion: strategy.schemaVersion,
+          payload: strategy.encodePayload([
+            ResumoTotalDiarioVendasRow(
+              codEmpresa: 1,
+              codFilial: 1,
+              dataVenda: DateTime(2026, 6),
+              qtdVendas: 99,
+              valorTotalDiarioVenda: 99,
+            ),
+          ]),
+        );
+        when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
+          (_) async => Success(
+            AgentSqlBatchExecutionResult(
+              totalCommands: 1,
+              successfulCommands: failed ? 0 : 1,
+              failedCommands: failed ? 1 : 0,
+              items: [
+                AgentSqlBatchExecutionItem(
+                  index: 0,
+                  ok: !failed,
+                  rowCount: 0,
+                  rows: const [],
+                ),
+              ],
+            ),
+          ),
+        );
+
+        final result = await cachingRepo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: filter,
+          cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+        );
+        expect(result.isError(), failed);
+        final cached = await cachingRepo.factsStore.readPayload(
+          storageKey: key,
+        );
+        if (failed) {
+          expect(strategy.decodePayload(cached!).single.qtdVendas, 99);
+        } else {
+          expect(cached, isNull);
+        }
+      },
+    );
+  }
+
+  test(
+    'should reject duplicate indexes before writing a closed fact',
+    () async {
+      when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
+        (_) async => const Success(
+          AgentSqlBatchExecutionResult(
+            totalCommands: 1,
+            successfulCommands: 1,
+            failedCommands: 1,
+            items: [
+              AgentSqlBatchExecutionItem(
+                index: 0,
+                ok: false,
+                rowCount: 0,
+                rows: [],
+                error: 'failed',
+              ),
+              AgentSqlBatchExecutionItem(
+                index: 0,
+                ok: true,
+                rowCount: 1,
+                rows: [
+                  {
+                    'codEmpresa': 1,
+                    'codFilial': 1,
+                    'dataVenda': '2026-06-01',
+                    'qtdVendas': 7,
+                    'valorTotalDiarioVenda': 7.0,
+                  },
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+      final filter = ResumoTotalDiarioVendasFilter(
+        dataVendaInicio: DateTime(2026, 6),
+        dataVendaFim: DateTime(2026, 6),
+      );
+      final result = await cachingRepo.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+      expect(result.isError(), isTrue);
+      expect(
+        await cachingRepo.factsStore.readPayload(
+          storageKey: strategy.storageKey(
+            userId: 'u1',
+            agentId: 'a1',
+            bucketId: '2026-06-01',
+            rangeFilter: filter,
+          ),
+        ),
+        isNull,
+      );
+    },
+  );
+
   test('an incomplete batch item cannot become a closed daily fact', () async {
     when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
       (_) async => const Success(

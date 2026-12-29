@@ -153,12 +153,9 @@ class RankingProdutosFaturamentoRepositoryImpl
         operation: _operation,
         agentId: trimmedAgentId,
         unexpectedRowsLogMessage: 'Unexpected row shape for $_operation',
+        maxRows: maxRows,
         mapExecution: (executionResult) => RankingProdutosFaturamentoLoadResult(
-          rows: _mapExecution(
-            executionResult,
-            agentId: trimmedAgentId,
-            maxRows: maxRows,
-          ),
+          rows: _mapExecution(executionResult),
         ),
         cancelScope: cancelScope,
       );
@@ -215,26 +212,8 @@ class RankingProdutosFaturamentoRepositoryImpl
   }
 
   List<RankingProdutosFaturamentoRow> _mapExecution(
-    AgentSqlExecutionResult executionResult, {
-    required String agentId,
-    required int maxRows,
-  }) {
-    if (executionResult.rows.isEmpty) {
-      return const <RankingProdutosFaturamentoRow>[];
-    }
-
-    if (executionResult.rows.length >= maxRows) {
-      AppLogger.warning(
-        'Agent row count reached max_rows cap (possible truncation)',
-        context: <String, Object?>{
-          'operation': _operation,
-          'agentId': agentId,
-          'rowCount': executionResult.rows.length,
-          'maxRows': maxRows,
-        },
-      );
-    }
-
+    AgentSqlExecutionResult executionResult,
+  ) {
     return executionResult.rows
         .map(
           (row) => RankingProdutosFaturamentoRowModel.fromMap(row).toEntity(),

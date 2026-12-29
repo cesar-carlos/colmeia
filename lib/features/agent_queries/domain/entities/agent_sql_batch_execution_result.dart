@@ -12,6 +12,25 @@ class AgentSqlBatchExecutionResult {
   final int successfulCommands;
   final int failedCommands;
   final String? executionId;
+
+  /// Returns no slots if the command-to-item mapping is ambiguous.
+  /// A failed command still occupies its own index in a well-formed batch.
+  Map<int, AgentSqlBatchExecutionItem> indexByCommand({int? expectedCount}) {
+    if (totalCommands != items.length ||
+        (expectedCount != null && totalCommands != expectedCount)) {
+      return const {};
+    }
+    final indexed = <int, AgentSqlBatchExecutionItem>{};
+    for (final item in items) {
+      if (item.index < 0 ||
+          item.index >= totalCommands ||
+          indexed.containsKey(item.index)) {
+        return const {};
+      }
+      indexed[item.index] = item;
+    }
+    return indexed;
+  }
 }
 
 class AgentSqlBatchExecutionItem {
