@@ -4,6 +4,7 @@ import 'package:colmeia/features/client_agents/domain/entities/client_agent.dart
 import 'package:colmeia/features/client_agents/domain/entities/paginated_query.dart';
 import 'package:colmeia/features/client_agents/domain/entities/paginated_result.dart';
 import 'package:colmeia/features/client_agents/domain/repositories/client_agents_repository.dart';
+import 'package:colmeia/features/client_agents/domain/services/approved_agent_pages.dart';
 
 class LoadClientApprovedAgentsUseCase {
   LoadClientApprovedAgentsUseCase(this._repository);
@@ -19,28 +20,25 @@ class LoadClientApprovedAgentsUseCase {
     bool refresh = false,
     bool loadAllPages = true,
   }) {
-    Future<AppResult<PaginatedResult<ClientAgent>>> loadPage(
-      PaginatedQuery pageQuery,
-    ) {
+    if (!loadAllPages || search != null || status != null) {
       return _repository.loadApprovedAgents(
         userId: userId,
-        query: pageQuery,
+        query: query,
         search: search,
         status: status,
         includeOnlineStatus: includeOnlineStatus,
-        refresh: refresh && pageQuery.page == query.page,
+        refresh: refresh,
       );
     }
 
-    if (!loadAllPages || search != null || status != null) {
-      return loadPage(query);
-    }
-
-    return loadAllClientAgentsPages<ClientAgent>(
+    return loadApprovedAgentPages(
+      repository: _repository,
+      userId: userId,
       query: query,
-      search: search,
-      status: status,
-      loadPage: loadPage,
+      includeOnlineStatus: includeOnlineStatus,
+      refresh: refresh,
+      allowTruncated: true,
+      maxPages: kClientAgentsMaxPaginatedPages,
     );
   }
 }

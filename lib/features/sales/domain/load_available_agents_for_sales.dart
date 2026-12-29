@@ -1,11 +1,10 @@
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target_resolution.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_query_target_resolution_cache.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_query_target_resolver.dart';
-import 'package:colmeia/features/client_agents/domain/entities/client_agent.dart';
 import 'package:colmeia/features/client_agents/domain/entities/paginated_query.dart';
-import 'package:colmeia/features/client_agents/domain/entities/paginated_result.dart';
 import 'package:colmeia/features/client_agents/domain/repositories/agent_client_token_reader.dart';
 import 'package:colmeia/features/client_agents/domain/repositories/client_agents_repository.dart';
+import 'package:colmeia/features/client_agents/domain/services/approved_agent_pages.dart';
 import 'package:colmeia/shared/filters/dashboard_filter.dart';
 
 class LoadAvailableAgentsForSales {
@@ -34,7 +33,13 @@ class LoadAvailableAgentsForSales {
       return _loadFromTargetResolver(resolver, userId: userId);
     }
 
-    final agents = await _loadAllApprovedAgents(userId);
+    final result = await loadApprovedAgentPages(
+      repository: _repository!,
+      userId: userId,
+      query: const PaginatedQuery(pageSize: _pageSize),
+      includeOnlineStatus: false,
+    );
+    final agents = result.getOrNull()?.items;
     if (agents == null) {
       return <DashboardAgentOption>[];
     }
@@ -93,42 +98,5 @@ class LoadAvailableAgentsForSales {
     }
     final result = await resolver.resolve(userId: userId);
     return result.getOrNull();
-  }
-
-  Future<List<ClientAgent>?> _loadAllApprovedAgents(String userId) async {
-    final agents = <ClientAgent>[];
-    var page = 1;
-
-    while (true) {
-      final result = await _repository!.loadApprovedAgents(
-        userId: userId,
-        query: PaginatedQuery(page: page, pageSize: _pageSize),
-        includeOnlineStatus: false,
-      );
-      final paginated = result.fold((success) => success, (failure) => null);
-      if (paginated == null) {
-        return null;
-      }
-
-      agents.addAll(paginated.items);
-      if (_isLastPage(paginated, loadedCount: agents.length)) {
-        return agents;
-      }
-
-      page += 1;
-    }
-  }
-
-  bool _isLastPage(
-    PaginatedResult<ClientAgent> page, {
-    required int loadedCount,
-  }) {
-    if (page.items.isEmpty) {
-      return true;
-    }
-    if (loadedCount >= page.total) {
-      return true;
-    }
-    return false;
   }
 }

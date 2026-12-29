@@ -1,6 +1,7 @@
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
+import 'package:colmeia/core/network/dio_transient_hub_error.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_remote_datasource.dart';
 import 'package:colmeia/features/client_agents/data/models/client_agent_token_request_dto.dart';
 import 'package:colmeia/features/client_agents/data/storage/local_agent_client_token_store.dart';
@@ -58,77 +59,54 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
       return Success<ClientAgentTokenSnapshot, AppFailure>(
         ClientAgentTokenSnapshot(token: normalized),
       );
-    } on DioException catch (error, stackTrace) {
-      if (isDioUnauthorizedOrForbidden(error)) {
-        return Failure<ClientAgentTokenSnapshot, AppFailure>(
-          mapToAppFailure(
-            error,
+    } on Object catch (error, stackTrace) {
+      final context = <String, Object?>{
+        'operation': 'getClientAgentToken',
+        'userId': userId,
+        'agentId': trimmedAgentId,
+        ClientAgentsFailureUiKey.field:
+            ClientAgentsFailureUiKey.getClientAgentToken,
+      };
+      if (await _canUseCachedToken(
+        error,
+        userId: userId,
+        agentId: trimmedAgentId,
+      )) {
+        final cached = await _localStore.read(
+          userId: userId,
+          agentId: trimmedAgentId,
+        );
+        if (cached != null) {
+          AppLogger.warning(
+            'Client agent token GET failed; serving from local cache',
+            context: context,
+            error: error,
             stackTrace: stackTrace,
-            fallbackMessage: 'Unable to read client agent token',
-            fallbackUserMessage:
-                'Nao foi possivel ler o token do agente no servidor.',
-            context: <String, Object?>{
-              'operation': 'getClientAgentToken',
-              'userId': userId,
-              'agentId': trimmedAgentId,
-              ClientAgentsFailureUiKey.field:
-                  ClientAgentsFailureUiKey.getClientAgentToken,
-            },
+          );
+          return Success(ClientAgentTokenSnapshot(token: cached));
+        }
+      }
+      // The hub returns a successful null token for a linked agent with
+      // no token configured. A missing link is not a temporary outage.
+      if (error is DioException && error.response?.statusCode == 404) {
+        return Failure(
+          AuthorizationFailure(
+            message: 'Client agent link not found',
+            userMessage: 'Vínculo com o agente não encontrado.',
+            cause: error,
+            stackTrace: stackTrace,
+            context: {...context, 'httpStatusCode': 404},
           ),
         );
       }
-      // Network-level failure: try the local cache so offline screens keep
-      // working with the last known token. Logged for observability.
-      final cached = await _readLocal(
-        userId: userId,
-        agentId: trimmedAgentId,
-      );
-      AppLogger.warning(
-        'Client agent token GET failed; serving from local cache',
-        context: <String, Object?>{
-          'operation': 'getClientAgentToken',
-          'userId': userId,
-          'agentId': trimmedAgentId,
-          'fellBackToCache': cached != null,
-        },
-        error: error,
-        stackTrace: stackTrace,
-      );
-      if (cached != null) {
-        return Success<ClientAgentTokenSnapshot, AppFailure>(
-          ClientAgentTokenSnapshot(token: cached),
-        );
-      }
-      return Failure<ClientAgentTokenSnapshot, AppFailure>(
-        NetworkFailure(
-          message: 'Client agent token GET failed with no local cache',
-          userMessage: 'Nao foi possivel ler o token do agente no servidor.',
-          cause: error,
-          stackTrace: stackTrace,
-          context: <String, Object?>{
-            'operation': 'getClientAgentToken',
-            'userId': userId,
-            'agentId': trimmedAgentId,
-            ClientAgentsFailureUiKey.field:
-                ClientAgentsFailureUiKey.getClientAgentToken,
-          },
-        ),
-      );
-    } on Object catch (error, stackTrace) {
-      return Failure<ClientAgentTokenSnapshot, AppFailure>(
+      return Failure(
         mapToAppFailure(
           error,
           stackTrace: stackTrace,
           fallbackMessage: 'Unable to read client agent token',
           fallbackUserMessage:
               'Nao foi possivel ler o token do agente no servidor.',
-          context: <String, Object?>{
-            'operation': 'getClientAgentToken',
-            'userId': userId,
-            'agentId': trimmedAgentId,
-            ClientAgentsFailureUiKey.field:
-                ClientAgentsFailureUiKey.getClientAgentToken,
-          },
+          context: context,
         ),
       );
     }
@@ -382,43 +360,12 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
         return _ReadManyHydrationResult.missing(agentId);
       }
       return _ReadManyHydrationResult.token(agentId, normalized);
-    } on DioException catch (error, stackTrace) {
-      if (_isAuthoritativeMissingOnReadMany(error)) {
-        try {
-          await _syncLocalCache(
-            userId: userId,
-            agentId: agentId,
-            token: null,
-          );
-        } on Object catch (cacheError, cacheStackTrace) {
-          AppLogger.warning(
-            'Client token readMany authoritative-miss cache clear failed',
-            context: <String, Object?>{
-              'operation': 'readManyClientAgentTokens',
-              'userId': userId,
-              'agentId': agentId,
-            },
-            error: cacheError,
-            stackTrace: cacheStackTrace,
-          );
-        }
-        return _ReadManyHydrationResult.missing(agentId);
-      }
-      AppLogger.warning(
-        'Client token readMany hydration failed',
-        context: <String, Object?>{
-          'operation': 'readManyClientAgentTokens',
-          'userId': userId,
-          'agentId': agentId,
-        },
-        error: error,
-        stackTrace: stackTrace,
-      );
-      if (staleToken != null) {
-        return _ReadManyHydrationResult.preserveStale(agentId, staleToken);
-      }
-      return _ReadManyHydrationResult.missing(agentId);
     } on Object catch (error, stackTrace) {
+      final allowCached = await _canUseCachedToken(
+        error,
+        userId: userId,
+        agentId: agentId,
+      );
       AppLogger.warning(
         'Client token readMany hydration failed',
         context: <String, Object?>{
@@ -429,23 +376,39 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
         error: error,
         stackTrace: stackTrace,
       );
-      if (staleToken != null) {
+      if (allowCached && staleToken != null) {
         return _ReadManyHydrationResult.preserveStale(agentId, staleToken);
       }
       return _ReadManyHydrationResult.missing(agentId);
     }
   }
 
-  bool _isAuthoritativeMissingOnReadMany(DioException error) {
-    final statusCode = error.response?.statusCode;
-    return statusCode == 403 || statusCode == 404;
-  }
-
-  Future<String?> _readLocal({
+  Future<bool> _canUseCachedToken(
+    Object error, {
     required String userId,
     required String agentId,
-  }) {
-    return _localStore.read(userId: userId, agentId: agentId);
+  }) async {
+    if (error is! DioException) return false;
+    final status = error.response?.statusCode;
+    if (isDioUnauthorizedOrForbidden(error) || status == 404) {
+      try {
+        await _localStore.delete(userId: userId, agentId: agentId);
+      } on Object catch (cacheError, stackTrace) {
+        // Keep the original authorization failure even if storage is unavailable.
+        AppLogger.warning(
+          'Could not remove rejected client agent token',
+          context: {
+            'userId': userId,
+            'agentId': agentId,
+            'httpStatusCode': status,
+          },
+          error: cacheError,
+          stackTrace: stackTrace,
+        );
+      }
+      return false;
+    }
+    return isTransientHubDioException(error);
   }
 
   Future<void> _syncLocalCache({

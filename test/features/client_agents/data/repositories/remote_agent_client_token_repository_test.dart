@@ -63,6 +63,130 @@ void main() {
     ).thenAnswer((_) async => null);
   });
 
+  group('token read policy', () {
+    final request = RequestOptions(path: '/token');
+    DioException http(int status) => DioException(
+      requestOptions: request,
+      response: Response<dynamic>(requestOptions: request, statusCode: status),
+      type: DioExceptionType.badResponse,
+    );
+    void failWith(Object error) {
+      when(() => secure.read(key: any(named: 'key'))).thenAnswer(
+        (_) async => _storedTokenEnvelope(
+          'old',
+          savedAt: DateTime.now().toUtc().subtract(const Duration(minutes: 2)),
+        ),
+      );
+      when(() => remote.fetchClientAgentToken(agentId: agentId))
+          .thenThrow(error);
+    }
+
+    for (final bulk in [false, true]) {
+      final method = bulk ? 'readMany' : 'getToken';
+      Future<String?> read() async {
+        if (bulk) {
+          final tokens = await repository.readMany(
+            userId: userId,
+            agentIds: [agentId],
+          );
+          return tokens[agentId];
+        }
+        final result = await repository.getToken(
+          userId: userId,
+          agentId: agentId,
+        );
+        return result.getOrNull()?.token;
+      }
+
+      for (final status in [401, 403, 404]) {
+        test(
+          '$method should remove the cached token on HTTP $status',
+          () async {
+            failWith(http(status));
+            if (bulk) {
+              expect(await read(), isNull);
+            } else {
+              final result = await repository.getToken(
+                userId: userId,
+                agentId: agentId,
+              );
+              final failure = result.exceptionOrNull();
+              expect(failure, isNotNull);
+              expect(failure!.context['httpStatusCode'], status);
+              if (status == 401) expect(failure, isA<SessionFailure>());
+              if (status == 403 || status == 404) {
+                expect(failure, isA<AuthorizationFailure>());
+              }
+              verifyNever(() => secure.read(key: any(named: 'key')));
+            }
+            verify(
+              () => secure.delete(
+                key: 'colmeia.agent_client_token.v1|$userId|$agentId',
+              ),
+            ).called(1);
+          },
+        );
+      }
+      for (final (reason, error) in <(String, Object)>[
+        ('invalid request', http(400)),
+        (
+          'invalid certificate',
+          DioException(
+            requestOptions: request,
+            type: DioExceptionType.badCertificate,
+          ),
+        ),
+        (
+          'cancelled',
+          DioException(requestOptions: request, type: DioExceptionType.cancel),
+        ),
+        ('unexpected response', const FormatException('invalid token payload')),
+      ]) {
+        test('$method should not fall back on $reason', () async {
+          failWith(error);
+          expect(await read(), isNull);
+          verifyNever(() => secure.delete(key: any(named: 'key')));
+        });
+      }
+      test('$method should retain offline fallback on HTTP 503', () async {
+        failWith(http(503));
+        expect(await read(), 'old');
+        verifyNever(() => secure.delete(key: any(named: 'key')));
+        verifyNever(
+          () => secure.write(
+            key: any(named: 'key'),
+            value: any(named: 'value'),
+          ),
+        );
+      });
+      test(
+        '$method should not expose rejected tokens when deletion fails',
+        () async {
+          failWith(http(404));
+          when(() => secure.delete(key: any(named: 'key')))
+              .thenThrow(StateError('storage unavailable'));
+          expect(await read(), isNull);
+          failWith(http(503));
+          expect(await read(), isNull);
+
+          // A successful write restores this key. Other agents are unaffected.
+          expect(
+            await localStore.read(userId: userId, agentId: 'other'),
+            'old',
+          );
+          await localStore.write(
+            userId: userId,
+            agentId: agentId,
+            clientToken: 'new',
+          );
+          when(() => secure.read(key: any(named: 'key')))
+              .thenAnswer((_) async => 'new');
+          expect(await read(), 'new');
+        },
+      );
+    }
+  });
+
   group('getToken', () {
     test('returns server token and writes to local cache', () async {
       when(

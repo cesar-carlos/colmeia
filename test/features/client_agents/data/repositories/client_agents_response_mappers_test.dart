@@ -6,6 +6,22 @@ import 'package:colmeia/features/client_agents/domain/entities/agent_connection_
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('should keep total unknown when only a page count was supplied', () {
+    final dto = ClientApprovedAgentsResponseDto.fromJson({
+      'agents': [
+        {'agentId': 'a', 'name': 'Branch', 'status': 'active'},
+      ],
+      'page_size': 1,
+      'page': 1,
+      'count': 1,
+    });
+    final cached = ClientApprovedAgentsResponseDto.fromJson(dto.toJson());
+    final page = mapClientApprovedAgentsResponse(cached, onlineIds: null);
+    expect(page.count, 1);
+    expect(page.total, 0);
+    expect(page.pageSize, 1);
+  });
+
   for (final connected in [true, false]) {
     final json = <String, dynamic>{
       'agentId': 'agent-a',

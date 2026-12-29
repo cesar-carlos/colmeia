@@ -98,6 +98,38 @@ void main() {
     );
   });
 
+  test(
+    'should exclude partial options when the server repeats an agent',
+    () async {
+      var calls = 0;
+      when(
+        () => repository.loadApprovedAgents(
+          userId: 'user-3',
+          query: any(named: 'query'),
+          includeOnlineStatus: false,
+        ),
+      ).thenAnswer(
+        (_) async => Success(
+          PaginatedResult(
+            items: [_agent(agentId: 'agent-1', name: 'Agent')],
+            count: 1,
+            total: 2,
+            page: ++calls,
+            pageSize: 1,
+          ),
+        ),
+      );
+      expect(await useCase('user-3'), isEmpty);
+      expect(calls, 2);
+      verifyNever(
+        () => tokenReader.readMany(
+          userId: 'user-3',
+          agentIds: any(named: 'agentIds'),
+        ),
+      );
+    },
+  );
+
   test('loads all approved agent pages before reading local tokens', () async {
     when(
       () => repository.loadApprovedAgents(

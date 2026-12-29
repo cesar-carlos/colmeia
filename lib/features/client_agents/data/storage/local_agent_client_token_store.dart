@@ -39,6 +39,9 @@ class LocalAgentClientTokenStore implements AgentClientTokenReader {
   static const int _readManyConcurrency = 8;
 
   final FlutterSecureStorage _secureStorage;
+  // A failed secure-storage deletion must not restore a rejected token
+  // on the next offline read. Only a successful write or delete clears it.
+  final Set<String> _failedDeletes = {};
   final Map<String, String> _fallbackStorage = HashMap<String, String>();
 
   String _storageKey({
@@ -63,6 +66,7 @@ class LocalAgentClientTokenStore implements AgentClientTokenReader {
     required String agentId,
   }) async {
     final key = _storageKey(userId: userId, agentId: agentId);
+    if (_failedDeletes.contains(key)) return null;
     try {
       return _decodeStoredRecord(await _secureStorage.read(key: key));
     } on MissingPluginException {
@@ -106,6 +110,7 @@ class LocalAgentClientTokenStore implements AgentClientTokenReader {
       );
       rethrow;
     }
+    _failedDeletes.remove(key);
   }
 
   Future<void> delete({
@@ -118,6 +123,7 @@ class LocalAgentClientTokenStore implements AgentClientTokenReader {
     } on MissingPluginException {
       _fallbackStorage.remove(key);
     } on Object catch (error, stackTrace) {
+      _failedDeletes.add(key);
       AppLogger.warning(
         'Secure storage delete failed',
         context: <String, Object?>{'storageKeyPrefix': _keyPrefix},
@@ -126,6 +132,7 @@ class LocalAgentClientTokenStore implements AgentClientTokenReader {
       );
       rethrow;
     }
+    _failedDeletes.remove(key);
   }
 
   /// Returns only agents that have a non-empty stored token.

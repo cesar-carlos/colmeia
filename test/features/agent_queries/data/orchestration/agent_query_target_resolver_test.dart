@@ -54,6 +54,175 @@ void main() {
     ).thenAnswer((_) async => null);
   });
 
+  group('approved agent pagination', () {
+    const user = 'user-1';
+    final requests = <PaginatedQuery>[];
+    void pages(PaginatedResult<ClientAgent> Function(int page) response) {
+      requests.clear();
+      when(
+        () => agentsRepository.loadApprovedAgents(
+          userId: user,
+          query: any(named: 'query'),
+          includeOnlineStatus: false,
+        ),
+      ).thenAnswer((invocation) async {
+        final query = invocation.namedArguments[#query] as PaginatedQuery;
+        requests.add(query);
+        return Success(response(query.page));
+      });
+    }
+
+    PaginatedResult<ClientAgent> batch(
+      int page,
+      List<String> ids, {
+      int total = 3,
+      int pageSize = 2,
+      bool truncated = false,
+    }) => PaginatedResult(
+      items: ids.map(_agent).toList(),
+      count: ids.length,
+      total: total,
+      page: page,
+      pageSize: pageSize,
+      isResultTruncated: truncated,
+    );
+
+    test(
+      'should resolve all 50 agents when the server limits pages to 20',
+      () async {
+        pages(
+          (page) => batch(
+            page,
+            List.generate(
+              page == 3 ? 10 : 20,
+              (i) => 'id-${(page - 1) * 20 + i}',
+            ),
+            total: 50,
+            pageSize: 20,
+          ),
+        );
+        final result = await resolver.resolve(
+          userId: user,
+          selectedAgentIds: {'id-49'},
+        );
+        expect(
+          result.getOrThrow().consideredApprovedTargets.single.agentId,
+          'id-49',
+        );
+        expect(requests.map((q) => q.page), [1, 2, 3]);
+        expect(requests.map((q) => q.pageSize), [50, 20, 20]);
+        final all = await resolver.resolve(userId: user);
+        expect(all.getOrThrow().consideredApprovedAgentCount, 50);
+        expect(requests, hasLength(3));
+      },
+    );
+
+    test('should count only distinct IDs across overlapping pages', () async {
+      pages(
+        (page) => batch(page, switch (page) {
+          1 => ['b', 'a'],
+          2 => ['b', 'c'],
+          _ => ['d'],
+        }, total: 4),
+      );
+      final result = await resolver.resolve(userId: user);
+      final ids = result.getOrThrow().consideredApprovedTargets.map(
+        (target) => target.agentId,
+      );
+      expect(ids, ['a', 'b', 'c', 'd']);
+      expect(requests, hasLength(3));
+      final tokenIds =
+          verify(
+                () => tokenStore.readMany(
+                  userId: user,
+                  agentIds: captureAny(named: 'agentIds'),
+                ),
+              ).captured.single
+              as Iterable<String>;
+      expect(tokenIds, ['a', 'b', 'c', 'd']);
+    });
+
+    test(
+      'should use the effective page size when the total is unknown',
+      () async {
+        pages((page) => batch(page, page == 1 ? ['a', 'b'] : ['c'], total: 0));
+        final result = await resolver.resolve(userId: user);
+        expect(result.getOrThrow().consideredApprovedAgentCount, 3);
+        expect(requests, hasLength(2));
+      },
+    );
+
+    for (final reason in [
+      'no progress',
+      'empty',
+      'truncated',
+      'wrong page',
+      'changed total',
+      'blank id',
+      'mixed blank id',
+      'overflow',
+    ]) {
+      test(
+        'should reject incomplete catalogs before hydration when $reason',
+        () async {
+          pages((page) {
+            if (page == 1) return batch(1, ['a', 'b']);
+            return switch (reason) {
+              'no progress' => batch(page, ['b', 'a']),
+              'empty' => batch(page, []),
+              'truncated' => batch(page, ['c'], truncated: true),
+              'wrong page' => batch(1, ['c']),
+              'changed total' => batch(page, ['c'], total: 2),
+              'blank id' => batch(page, [' ']),
+              'mixed blank id' => batch(page, ['c', ' ']),
+              _ => batch(page, ['c', 'd']),
+            };
+          });
+          final result = await resolver.resolve(userId: user);
+          expect(result.isError(), isTrue);
+          expect(requests, hasLength(2));
+          expect(resolutionCache.read(userId: user), isNull);
+          verifyNever(
+            () => tokenStore.readMany(
+              userId: user,
+              agentIds: any(named: 'agentIds'),
+            ),
+          );
+          verifyNever(() => agentsRepository.loadOnlineAgentIds(userId: user));
+        },
+      );
+    }
+
+    test(
+      'should fail at the safety cap without caching a partial catalog',
+      () async {
+        pages((page) => batch(page, ['id-$page'], total: 401, pageSize: 1));
+        final result = await resolver.resolve(userId: user);
+        expect(result.isError(), isTrue);
+        expect(requests, hasLength(400));
+        expect(resolutionCache.read(userId: user), isNull);
+      },
+    );
+
+    test(
+      'should retry after an empty catalog instead of caching it as success',
+      () async {
+        pages(
+          (page) => requests.length == 1
+              ? batch(page, [], total: 0)
+              : batch(page, ['a'], total: 1),
+        );
+        expect(
+          (await resolver.resolve(userId: user)).exceptionOrNull(),
+          isA<ValidationFailure>(),
+        );
+        final retry = await resolver.resolve(userId: user);
+        expect(retry.getOrThrow().consideredApprovedAgentCount, 1);
+        expect(requests, hasLength(2));
+      },
+    );
+  });
+
   for (final invalidatedUser in ['user-1', 'other']) {
     test(
       'in-flight token resolution respects invalidation of $invalidatedUser',

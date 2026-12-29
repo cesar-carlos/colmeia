@@ -26,6 +26,10 @@ class ClientApprovedAgentsResponseDto implements PaginatedResponseDto {
         .where((agentId) => agentId.isNotEmpty)
         .toSet();
 
+    final reportedPageSize =
+        (json['pageSize'] as num?)?.toInt() ??
+        (json['page_size'] as num?)?.toInt();
+    final count = (json['count'] as num?)?.toInt() ?? mappedItems.length;
     return ClientApprovedAgentsResponseDto(
       agents: mappedItems,
       agentIds:
@@ -33,16 +37,14 @@ class ClientApprovedAgentsResponseDto implements PaginatedResponseDto {
               .whereType<String>()
               .toSet()
             ..addAll(mappedAgentIds),
-      count: (json['count'] as num?)?.toInt() ?? mappedItems.length,
+      count: count,
+      // On a paginated response count only describes this page. A zero
+      // total tells the loader to continue until the first short page.
       total:
           (json['total'] as num?)?.toInt() ??
-          (json['count'] as num?)?.toInt() ??
-          mappedItems.length,
+          (reportedPageSize == null ? count : 0),
       page: (json['page'] as num?)?.toInt() ?? 1,
-      pageSize:
-          (json['pageSize'] as num?)?.toInt() ??
-          (json['page_size'] as num?)?.toInt() ??
-          mappedItems.length,
+      pageSize: reportedPageSize ?? mappedItems.length,
     );
   }
 

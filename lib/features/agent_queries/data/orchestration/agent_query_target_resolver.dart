@@ -14,6 +14,7 @@ import 'package:colmeia/features/client_agents/domain/entities/paginated_query.d
 import 'package:colmeia/features/client_agents/domain/repositories/agent_client_token_reader.dart';
 import 'package:colmeia/features/client_agents/domain/repositories/client_agents_repository.dart';
 import 'package:colmeia/features/client_agents/domain/services/agent_connection_status_resolver.dart';
+import 'package:colmeia/features/client_agents/domain/services/approved_agent_pages.dart';
 import 'package:colmeia/shared/ports/agent_query_target_resolution_invalidator.dart';
 import 'package:result_dart/result_dart.dart';
 
@@ -32,9 +33,6 @@ class AgentQueryTargetResolverImpl
   final AgentQueryTargetResolutionCache _resolutionCache;
   final AgentSqlExecutionEligibilityPolicy _presencePolicy;
   final Map<String, int> _generations = {};
-
-  static const int _maxApprovedAgentsPaginationPages = 400;
-  static const String _paginationSignatureSeparator = '\u001f';
 
   @override
   Future<AppResult<AgentQueryTargetResolution>> resolve({
@@ -83,19 +81,6 @@ class AgentQueryTargetResolverImpl
       );
     }
 
-    if (base.resolution.consideredApprovedTargets.isEmpty) {
-      return Failure<AgentQueryTargetResolution, AppFailure>(
-        ValidationFailure(
-          message: 'No approved agents available for agent query',
-          context: <String, Object?>{
-            'operation': 'resolveAgentQueryTargets',
-            'userId': userId,
-            'reason': 'no_approved_agents',
-          },
-        ),
-      );
-    }
-
     final resolution = _filterResolution(
       base.resolution,
       selectedAgentIds: normalizedSelectedIds,
@@ -134,11 +119,16 @@ class AgentQueryTargetResolverImpl
       >((resolution: cached, cacheHit: true));
     }
 
-    final approvedAgentsResult = await _loadAllApprovedAgents(userId: userId);
+    final approvedAgentsResult = await loadApprovedAgentPages(
+      repository: _clientAgentsRepository,
+      userId: userId,
+      query: const PaginatedQuery(pageSize: kClientAgentsListPageSize),
+      includeOnlineStatus: false,
+    );
     if ((_generations[userId] ?? 0) != generation) {
       return const Failure(OperationCancelledFailure());
     }
-    final approvedAgents = approvedAgentsResult.getOrNull();
+    final approvedAgents = approvedAgentsResult.getOrNull()?.items;
     if (approvedAgents == null) {
       return Failure<
         ({AgentQueryTargetResolution resolution, bool cacheHit}),
@@ -146,7 +136,20 @@ class AgentQueryTargetResolverImpl
       >(approvedAgentsResult.exceptionOrNull()!);
     }
 
-    final sortedAgents = approvedAgents.toList(growable: false)
+    if (approvedAgents.isEmpty) {
+      return Failure(
+        ValidationFailure(
+          message: 'No approved agents available for agent query',
+          context: <String, Object?>{
+            'operation': 'resolveAgentQueryTargets',
+            'userId': userId,
+            'reason': 'no_approved_agents',
+          },
+        ),
+      );
+    }
+
+    final sortedAgents = approvedAgents
       ..sort((left, right) => left.agentId.compareTo(right.agentId));
     final parallel = await Future.wait(<Future<Object?>>[
       _clientTokenReader.readMany(
@@ -243,78 +246,6 @@ class AgentQueryTargetResolverImpl
       ({AgentQueryTargetResolution resolution, bool cacheHit}),
       AppFailure
     >((resolution: resolution, cacheHit: false));
-  }
-
-  /// Approved agents are loaded with `includeOnlineStatus: false` for speed;
-  /// hub rows are then merged with `loadOnlineAgentIds` before building targets.
-  Future<AppResult<List<ClientAgent>>> _loadAllApprovedAgents({
-    required String userId,
-  }) async {
-    final agents = <ClientAgent>[];
-    var page = 1;
-    String? previousPageSignature;
-    while (true) {
-      if (page > _maxApprovedAgentsPaginationPages) {
-        AppLogger.warning(
-          'Approved agents pagination stopped at safety page limit',
-          context: <String, Object?>{
-            'operation': 'resolveAgentQueryTargets',
-            'userId': userId,
-            'maxPages': _maxApprovedAgentsPaginationPages,
-            'loadedCount': agents.length,
-          },
-        );
-        break;
-      }
-
-      final query = PaginatedQuery(
-        page: page,
-        pageSize: kClientAgentsListPageSize,
-      );
-      final result = await _clientAgentsRepository.loadApprovedAgents(
-        userId: userId,
-        query: query,
-        includeOnlineStatus: false,
-      );
-      final batch = result.getOrNull();
-      if (batch == null) {
-        return Failure<List<ClientAgent>, AppFailure>(
-          result.exceptionOrNull()!,
-        );
-      }
-      if (batch.items.isEmpty) {
-        break;
-      }
-
-      final pageItemsSignature = batch.items
-          .map((agent) => agent.agentId)
-          .join(_paginationSignatureSeparator);
-      final pageSignature =
-          '${batch.page}$_paginationSignatureSeparator$pageItemsSignature';
-      if (pageSignature == previousPageSignature) {
-        AppLogger.warning(
-          'Approved agents pagination: duplicate page payload; stopping',
-          context: <String, Object?>{
-            'operation': 'resolveAgentQueryTargets',
-            'userId': userId,
-            'page': batch.page,
-          },
-        );
-        break;
-      }
-      previousPageSignature = pageSignature;
-
-      agents.addAll(batch.items);
-
-      final loadedAllKnownTotal =
-          batch.total > 0 && agents.length >= batch.total;
-      final lastPage = batch.items.length < query.pageSize;
-      if (loadedAllKnownTotal || lastPage) {
-        break;
-      }
-      page++;
-    }
-    return Success<List<ClientAgent>, AppFailure>(agents);
   }
 
   Set<String>? _normalizeSelectedIds(Set<String>? selectedAgentIds) {
