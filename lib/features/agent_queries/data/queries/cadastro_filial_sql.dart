@@ -1,4 +1,3 @@
-import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/cadastro_filial_filter.dart';
 
 /// Paged branch registration query with total count in one `sql.execute`.
@@ -6,7 +5,8 @@ import 'package:colmeia/features/agent_queries/domain/entities/cadastro_filial_f
 /// Reads `Filial`. Full and map-catalog projections left-join `Municipio`
 /// for municipality metadata; [CadastroFilialSqlProjection.branchOptions]
 /// skips that join.
-/// Pagination is bound through named params `:startRow` and `:endRow`.
+/// Count and number the full filtered catalog. Only the outer join limits
+/// the page through `:startRow` and `:endRow`, preserving totals on empty pages.
 /// Company / branch predicates are validated in Dart and inlined into the SQL
 /// to support exact multi-branch subsets without exhausting the bridge named
 /// parameter budget.
@@ -52,13 +52,12 @@ abstract final class CadastroFilialSql {
 ''';
     return '''
     WITH Base AS (
-      SELECT TOP ${AgentQueriesBoundedResultMaxRows.sqlReturnRowCap}
+      SELECT
 $baseColumns
       FROM Filial f
 $municipioJoin      WHERE 1 = 1
 $branchPredicate
 $searchPredicate
-      ORDER BY f.CodEmpresa ASC, f.CodFilial ASC
     ),
     Tot AS (
       SELECT COUNT(*) AS TotalCount FROM Base

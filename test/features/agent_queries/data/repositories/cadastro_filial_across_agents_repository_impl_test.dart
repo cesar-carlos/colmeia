@@ -7,15 +7,20 @@ import 'package:colmeia/features/agent_queries/application/orchestration/agent_q
 import 'package:colmeia/features/agent_queries/application/orchestration/agent_query_plan_builder.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_cadastro_filial_page_use_case.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/cadastro_filial_across_agents_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/cadastro_filial_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execution_strategy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_plan.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target_resolution.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/cadastro_filial_across_agents_page_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/cadastro_filial_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/cadastro_filial_page_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/cadastro_filial_row.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_query_target_resolver.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
 import 'package:colmeia/features/client_agents/domain/entities/agent_connection_status.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
@@ -25,6 +30,9 @@ import 'package:result_dart/result_dart.dart';
 class _MockTargetResolver extends Mock implements AgentQueryTargetResolver {}
 
 class _MockPlanBuilder extends Mock implements AgentQueryPlanBuilder {}
+
+class _MockAgentQueriesRepository extends Mock
+    implements AgentQueriesRepository {}
 
 class _MockLoadCadastroFilial extends Mock
     implements LoadCadastroFilialPageUseCase {}
@@ -37,6 +45,9 @@ void main() {
   late CadastroFilialAcrossAgentsRepositoryImpl repository;
 
   setUpAll(() {
+    registerFallbackValue(
+      const AgentSqlExecuteRequest(agentId: 'agent-a', sql: 'SELECT 1'),
+    );
     registerFallbackValue(const CadastroFilialFilter());
     registerFallbackValue(
       const AgentQueryTargetResolution(
@@ -165,6 +176,145 @@ void main() {
       ).called(1);
     },
   );
+
+  group('loadAll through the SQL page repository', () {
+    late List<(int, int)> windows;
+
+    setUp(() => windows = []);
+
+    Future<CadastroFilialAcrossAgentsPageResult> loadCatalog(
+      int total, {
+      int Function(int start)? responseLimit,
+    }) async {
+      final agent = _MockAgentQueriesRepository();
+      when(() => agent.executeSql(any())).thenAnswer((invocation) async {
+        final request =
+            invocation.positionalArguments.single as AgentSqlExecuteRequest;
+        final start = request.namedParams['startRow']! as int;
+        final end = request.namedParams['endRow']! as int;
+        windows.add((start, end));
+        final limit =
+            responseLimit?.call(start) ?? request.executeOptions!.maxRows!;
+        final last = math.min(total, math.min(end, start + limit - 1));
+        final rows = <Map<String, dynamic>>[
+          for (var i = start; i <= last; i++)
+            {
+              'TotalCount': total,
+              'CodEmpresa': i <= 500 ? 1 : 2,
+              'CodFilial': i <= 500 ? i : i - 500,
+              'NomeFilial': 'Filial $i',
+            },
+          if (start > last) {'TotalCount': total},
+        ];
+        return Success(
+          AgentSqlExecutionResult(rows: rows, rowCount: rows.length),
+        );
+      });
+      final catalog = CadastroFilialAcrossAgentsRepositoryImpl(
+        targetResolver: targetResolver,
+        planBuilder: const AgentQueryPlanBuilder(),
+        executor: executor,
+        loadCadastroFilial: LoadCadastroFilialPageUseCase(
+          CadastroFilialRepositoryImpl(agent),
+        ),
+      );
+      final result = await catalog.loadAll(
+        userId: 'user-1',
+        filter: const CadastroFilialFilter(branchOptionsProjection: true),
+        preResolvedResolution: AgentQueryTargetResolution(
+          consideredApprovedTargets: [_target('agent-a')],
+          missingClientTokenTargets: const [],
+          consideredApprovedAgentCount: 1,
+        ),
+      );
+      return result.getOrThrow();
+    }
+
+    test(
+      'should fetch every branch when the catalog exceeds 500 rows',
+      () async {
+        final catalog = await loadCatalog(657);
+
+        expect(windows, [(1, 500), (501, 1000)]);
+        expect(catalog.totalCountByAgentId, {'agent-a': 657});
+        expect(
+          catalog.report.mergedRows.map((r) => (r.codEmpresa, r.codFilial)),
+          [
+            for (var i = 1; i <= 500; i++) (1, i),
+            for (var i = 1; i <= 157; i++) (2, i),
+          ],
+        );
+        expect(catalog.paginationStalledAgentIds, isEmpty);
+      },
+    );
+
+    test('should stop after one request when the catalog is empty', () async {
+      final catalog = await loadCatalog(0);
+
+      expect(windows, [(1, 500)]);
+      expect(catalog.report.mergedRows, isEmpty);
+      expect(catalog.paginationStalledAgentIds, isEmpty);
+    });
+
+    test('should stop at the total when the last page is full', () async {
+      final catalog = await loadCatalog(500);
+
+      expect(windows, [(1, 500)]);
+      expect(catalog.report.mergedRows, hasLength(500));
+      expect(catalog.paginationStalledAgentIds, isEmpty);
+    });
+
+    test(
+      'should resume at row 101 when the agent returns only 100 of 235 rows',
+      () async {
+        final catalog = await loadCatalog(235, responseLimit: (_) => 100);
+
+        expect(windows, [(1, 500), (101, 200), (201, 300)]);
+        expect(catalog.report.mergedRows.map((r) => r.codFilial), [
+          for (var i = 1; i <= 235; i++) i,
+        ]);
+        expect(catalog.paginationStalledAgentIds, isEmpty);
+      },
+    );
+
+    test(
+      'should keep every branch when the page size shrinks mid-catalog',
+      () async {
+        final catalog = await loadCatalog(
+          657,
+          responseLimit: (start) => start == 1 ? 500 : 80,
+        );
+
+        expect(windows, [(1, 500), (501, 1000), (561, 640), (641, 720)]);
+        expect(catalog.report.mergedRows.map((r) => r.nomeFilial), [
+          for (var i = 1; i <= 657; i++) 'Filial $i',
+        ]);
+        expect(catalog.paginationStalledAgentIds, isEmpty);
+      },
+    );
+
+    test('should flag an incomplete catalog when the per-agent page limit is reached', () async {
+      final catalog = await loadCatalog(401, responseLimit: (_) => 1);
+
+      expect(windows, hasLength(400));
+      expect(catalog.paginationStalledAgentIds, {'agent-a'});
+      expect(catalog.totalCount, 400);
+    });
+
+    test(
+      'should flag a missing page when the total still promises rows',
+      () async {
+        final catalog = await loadCatalog(
+          501,
+          responseLimit: (start) => start == 1 ? 500 : 0,
+        );
+
+        expect(windows, [(1, 500), (501, 1000)]);
+        expect(catalog.paginationStalledAgentIds, {'agent-a'});
+        expect(catalog.totalCount, 500);
+      },
+    );
+  });
 
   test(
     'loadAll paginates each planned target until all branch rows are loaded',

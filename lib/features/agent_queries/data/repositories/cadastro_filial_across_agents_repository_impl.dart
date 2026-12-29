@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
@@ -182,11 +184,6 @@ class CadastroFilialAcrossAgentsRepositoryImpl
     bool? hubConnectedFromApprovedCatalogRow,
     AgentQueriesCancelScope? cancelScope,
   }) async {
-    // Catalog spike (PR4): Option A (single unbounded SQL) is not used here
-    // because the hub still enforces `max_rows`. Option C (parallel pages)
-    // adds bridge concurrency risk. We use Option B: raise page chunk size
-    // (see `CadastroFilialFilter.maxPageSize` + `cadastroFilialPage`) so each
-    // agent needs fewer sequential `loadCadastroFilialPage` calls for `loadAll`.
     final rows = <CadastroFilialRow>[];
     final seenRowKeys = <String>{};
     var page = 1;
@@ -194,7 +191,7 @@ class CadastroFilialAcrossAgentsRepositoryImpl
     var paginationStalled = false;
     var chunkSize = CadastroFilialFilter.maxPageSize;
 
-    while (page <= _maxAllPagesPerAgent) {
+    for (var attempt = 1; attempt <= _maxAllPagesPerAgent; attempt++) {
       final pageFilter = filter.copyWith(
         page: page,
         pageSize: chunkSize,
@@ -217,7 +214,6 @@ class CadastroFilialAcrossAgentsRepositoryImpl
       }
 
       totalCount ??= loaded.totalCount;
-      chunkSize = loaded.fetchedPageSize ?? chunkSize;
       var newRowCount = 0;
       for (final row in loaded.items) {
         if (!seenRowKeys.add(_rowKey(row.codEmpresa, row.codFilial))) {
@@ -227,11 +223,11 @@ class CadastroFilialAcrossAgentsRepositoryImpl
         newRowCount += 1;
       }
 
-      if (loaded.items.isEmpty) {
+      if (rows.length >= totalCount) {
         break;
       }
 
-      if (newRowCount == 0) {
+      if (newRowCount == 0 || attempt == _maxAllPagesPerAgent) {
         paginationStalled = true;
         onPaginationStalled();
         _logPaginationStalled(
@@ -240,15 +236,21 @@ class CadastroFilialAcrossAgentsRepositoryImpl
           page: page,
           pageRowCount: loaded.items.length,
           loadedUniqueRowCount: rows.length,
-          reportedTotalCount: loaded.totalCount,
+          reportedTotalCount: totalCount,
+          reachedPageLimit: attempt == _maxAllPagesPerAgent,
         );
         break;
       }
 
-      if (rows.length >= loaded.totalCount || loaded.items.length < chunkSize) {
-        break;
-      }
-      page += 1;
+      // An agent or the simple SELECT fallback can return a smaller window.
+      // Round down to avoid skipping rows if the size changes mid-catalog.
+      // The key set above absorbs any overlap with the previous window.
+      final nextOffset = pageFilter.offset + loaded.items.length;
+      chunkSize = math.min(
+        loaded.fetchedPageSize ?? chunkSize,
+        loaded.items.length,
+      );
+      page = nextOffset ~/ chunkSize + 1;
     }
 
     return Success<AgentQueryLoadedRows<CadastroFilialRow>, AppFailure>(
@@ -272,6 +274,7 @@ class CadastroFilialAcrossAgentsRepositoryImpl
     required int pageRowCount,
     required int loadedUniqueRowCount,
     required int reportedTotalCount,
+    required bool reachedPageLimit,
   }) {
     final normalizedAgentId = agentId.trim();
     final warningKey = '$normalizedAgentId|${filter.filterScopeSignature}';
@@ -283,7 +286,9 @@ class CadastroFilialAcrossAgentsRepositoryImpl
     }
     _lastPaginationStallWarningAtByKey[warningKey] = now;
     AppLogger.warning(
-      'Cadastro filial pagination stalled without new rows',
+      reachedPageLimit
+          ? 'Cadastro filial pagination reached the page limit before the reported total'
+          : 'Cadastro filial pagination stalled without new rows',
       context: <String, Object?>{
         'operation': _loadAllOperation,
         'agentId': normalizedAgentId,

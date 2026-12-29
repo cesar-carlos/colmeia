@@ -1,20 +1,41 @@
-import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
 import 'package:colmeia/features/agent_queries/data/queries/cadastro_filial_sql.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/cadastro_filial_filter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('CadastroFilialSql', () {
+    for (final projection in CadastroFilialSqlProjection.values) {
+      test(
+        'should count the full filtered catalog before paging ${projection.name}',
+        () {
+          final sql = CadastroFilialSql.query(
+            codEmpresa: 2,
+            searchTerm: 'Loja',
+            projection: projection,
+          );
+          final base = sql.split('Tot AS (').first;
+
+          expect(base, contains('f.CodEmpresa = 2'));
+          expect(base, contains("N'%Loja%'"));
+          expect(
+            base,
+            isNot(matches(RegExp(r'\bTOP\b', caseSensitive: false))),
+          );
+          expect(sql, contains('COUNT(*) AS TotalCount FROM Base'));
+          expect(sql, contains('FROM Base b'));
+          expect(
+            sql,
+            contains(
+              'LEFT JOIN Numbered N ON N.Rn BETWEEN :startRow AND :endRow',
+            ),
+          );
+        },
+      );
+    }
+
     test('query uses direct branch catalog joins and paging params', () {
       final sql = CadastroFilialSql.query();
 
-      expect(
-        sql,
-        contains(
-          'SELECT TOP ${AgentQueriesBoundedResultMaxRows.sqlReturnRowCap}',
-        ),
-      );
-      expect(sql, contains('ORDER BY f.CodEmpresa ASC, f.CodFilial ASC'));
       expect(sql, contains('FROM Filial f'));
       expect(sql, contains('LEFT JOIN Municipio m ON'));
       expect(sql, contains('TRIM(m.Nome) AS NomeMunicipio'));
@@ -124,5 +145,20 @@ void main() {
       expect(sql, isNot(contains('ROW_NUMBER')));
       expect(sql, isNot(contains(':startRow')));
     });
+
+    test(
+      'should count all matching branches when the fallback starts at 501',
+      () {
+        final sql = CadastroFilialSql.simpleQuery(
+          codEmpresa: 2,
+          startRow: 501,
+        );
+
+        expect(sql, contains('SELECT TOP 500 START AT 501'));
+        expect(sql, contains('(SELECT COUNT(*) FROM Filial f'));
+        expect('f.CodEmpresa = 2'.allMatches(sql), hasLength(2));
+        expect(sql, contains('ORDER BY f.CodEmpresa, f.CodFilial'));
+      },
+    );
   });
 }
