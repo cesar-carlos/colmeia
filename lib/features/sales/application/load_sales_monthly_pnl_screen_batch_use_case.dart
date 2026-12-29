@@ -294,14 +294,8 @@ class LoadSalesMonthlyPnlScreenBatchUseCase {
           indexes.dailyTotals,
           (row) => ResumoTotalDiarioVendasRowModel.fromMap(row).toEntity(),
           operation: _operation,
+          maxRows: SalesMonthlyPnlBatchLoadConfig.batchMaxRows,
         );
-
-    agentQueriesWarnIfSqlRowsAtCap(
-      operation: _operation,
-      agentId: agentId,
-      returnedRowCount: dailyMapped.rows.length,
-      maxRows: SalesMonthlyPnlBatchLoadConfig.dailyWarnMaxRows,
-    );
 
     final dailyFailure = dailyMapped.failure;
 

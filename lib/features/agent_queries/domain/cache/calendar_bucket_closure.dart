@@ -56,6 +56,23 @@ abstract final class CalendarBucketClosure {
     return '$year-$m';
   }
 
+  /// Inclusive SQL DATE bounds for one month intersected with the filter.
+  static ({DateTime start, DateTime end, bool isFullMonth}) monthSlice({
+    required ({int year, int month}) month,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    final first = DateTime(month.year, month.month);
+    final last = DateTime(month.year, month.month + 1, 0);
+    final from = startOfDay(start);
+    final through = startOfDay(end);
+    return (
+      start: from.isAfter(first) ? from : first,
+      end: through.isBefore(last) ? through : last,
+      isFullMonth: !from.isAfter(first) && !through.isBefore(last),
+    );
+  }
+
   /// Inclusive calendar months overlapping [start]..[end] (date-only).
   static List<({int year, int month})> monthsInRange({
     required DateTime start,

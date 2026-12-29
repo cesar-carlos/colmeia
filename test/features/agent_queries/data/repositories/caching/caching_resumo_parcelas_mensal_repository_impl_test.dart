@@ -68,6 +68,53 @@ void main() {
       },
     );
 
+    test(
+      'partial dates bypass and never overwrite the full closed month',
+      () async {
+        ResumoParcelasMensalFilter filter(int end) =>
+            ResumoParcelasMensalFilter(
+              dataVendaInicio: DateTime(2026, 4),
+              dataVendaFim: DateTime(2026, 4, end),
+              codEmpresa: 2,
+              codFilial: 1,
+              codVendedor: 9,
+            );
+        ResumoParcelasMensalRow row(int count) => ResumoParcelasMensalRow(
+          codEmpresa: 2,
+          codFilial: 1,
+          ano: 2026,
+          mes: 4,
+          anoMes: '2026/04',
+          qtdVendas: count,
+          valorParcela: count * 10.0,
+        );
+        delegate.rows = [row(30)];
+        await cachingRepo.load(userId: 'u', agentId: 'a', filter: filter(30));
+        delegate.rows = [row(5)];
+        for (final policy in [
+          AgentQueryLoadPolicy.defaultLoad,
+          AgentQueryLoadPolicy.forceRefresh,
+        ]) {
+          final partial = await cachingRepo.load(
+            userId: 'u',
+            agentId: 'a',
+            filter: filter(5),
+            cachePolicy: policy,
+          );
+          expect(partial.getOrThrow().single.qtdVendas, 5);
+          expect(delegate.filters.last.dataVendaFim, DateTime(2026, 4, 5));
+          expect(delegate.filters.last.codVendedor, 9);
+        }
+        final full = await cachingRepo.load(
+          userId: 'u',
+          agentId: 'a',
+          filter: filter(30),
+        );
+        expect(full.getOrThrow().single.qtdVendas, 30);
+        expect(delegate.loadCount, 3);
+      },
+    );
+
     test('forceRefresh calls delegate even when store has data', () async {
       final filter = ResumoParcelasMensalFilter(
         dataVendaInicio: DateTime(2026, 4),
@@ -121,6 +168,7 @@ void main() {
 
 final class _FakeDelegate implements ResumoParcelasMensalRepository {
   int loadCount = 0;
+  final filters = <ResumoParcelasMensalFilter>[];
   List<ResumoParcelasMensalRow> rows = const <ResumoParcelasMensalRow>[];
 
   @override
@@ -136,6 +184,7 @@ final class _FakeDelegate implements ResumoParcelasMensalRepository {
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
   }) async {
     loadCount++;
+    filters.add(filter);
     return Success<List<ResumoParcelasMensalRow>, AppFailure>(rows);
   }
 }

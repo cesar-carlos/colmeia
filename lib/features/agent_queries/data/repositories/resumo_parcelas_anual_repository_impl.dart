@@ -96,6 +96,7 @@ class ResumoParcelasAnualRepositoryImpl
       operation: _operation,
       agentId: agentId.trim(),
       unexpectedRowsLogMessage: 'Unexpected row shape for ResumoParcelasAnual',
+      maxRows: AgentQueriesBoundedResultMaxRows.resumoParcelasAnual,
       mapExecution: (executionResult) => _mapExecutionToRows(
         executionResult,
         agentId: agentId.trim(),

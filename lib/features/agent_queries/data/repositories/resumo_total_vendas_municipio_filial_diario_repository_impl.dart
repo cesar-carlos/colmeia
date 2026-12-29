@@ -3,7 +3,6 @@ import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_sql_local_date.dart';
-import 'package:colmeia/features/agent_queries/data/agent_queries_warn_if_sql_rows_at_cap.dart';
 import 'package:colmeia/features/agent_queries/data/models/resumo_total_vendas_municipio_filial_diario_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_total_vendas_municipio_filial_diario_sql.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_sql_repository_execution.dart';
@@ -97,6 +96,8 @@ class ResumoTotalVendasMunicipioFilialDiarioRepositoryImpl
       agentId: agentId.trim(),
       unexpectedRowsLogMessage:
           'Unexpected row shape for ResumoTotalVendasMunicipioFilialDiario',
+      maxRows: AgentQueriesBoundedResultMaxRows
+          .resumoTotalVendasMunicipioFilialDiario,
       mapExecution: (executionResult) => _mapExecutionToRows(
         executionResult,
         agentId: agentId.trim(),
@@ -117,13 +118,6 @@ class ResumoTotalVendasMunicipioFilialDiarioRepositoryImpl
           ).toEntity(),
         )
         .toList(growable: false);
-    agentQueriesWarnIfSqlRowsAtCap(
-      operation: _operation,
-      agentId: agentId,
-      returnedRowCount: rows.length,
-      maxRows: AgentQueriesBoundedResultMaxRows
-          .resumoTotalVendasMunicipioFilialDiario,
-    );
     if (kDebugMode) {
       _logLoadSummary(
         rows,

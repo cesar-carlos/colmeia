@@ -3,13 +3,17 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
+import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_parcelas_mensal_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_total_diario_vendas_cache_strategy.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_parcelas_mensal_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_total_diario_vendas_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/resumo_parcelas_mensal_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/calendar_bucket_closure.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_cache_invalidate_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_mensal_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_row.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
@@ -386,6 +390,118 @@ void main() {
       },
     );
   }
+
+  test(
+    'monthly batch clips both dates and leaves the full month uncached',
+    () async {
+      final monthly = CachingResumoParcelasMensalRepositoryImpl(
+        delegate: ResumoParcelasMensalRepositoryImpl(agentQueries),
+        factsStore: memoryAgentQueryFactsStore(),
+        agentQueriesRepository: agentQueries,
+        clock: () => clock,
+      );
+      final filter = ResumoParcelasMensalFilter(
+        dataVendaInicio: DateTime(2026, 5, 4),
+        dataVendaFim: DateTime(2026, 5, 12),
+      );
+      when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
+        (_) async => const Success(
+          AgentSqlBatchExecutionResult(
+            totalCommands: 1,
+            successfulCommands: 1,
+            failedCommands: 0,
+            items: [
+              AgentSqlBatchExecutionItem(
+                index: 0,
+                ok: true,
+                rowCount: 1,
+                rows: [
+                  {
+                    'CodEmpresa': 1,
+                    'CodFilial': 1,
+                    'Ano': 2026,
+                    'Mes': 5,
+                    'QtdVendas': 1,
+                    'ValorParcela': 45.0,
+                  },
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+      final result = await monthly.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+      check(result.getOrThrow().single.valorParcela).equals(45);
+      final request =
+          verify(() => agentQueries.executeSqlBatch(captureAny()))
+                  .captured
+                  .single
+              as AgentSqlExecuteBatchRequest;
+      final params = request.commands.single.namedParams;
+      check(params['dataVendaInicio']).equals('2026-05-04');
+      check(params['dataVendaFim']).equals('2026-05-12');
+      final key = const ResumoParcelasMensalCacheStrategy().storageKey(
+        userId: 'u1',
+        agentId: 'a1',
+        bucketId: '2026-05',
+        rangeFilter: filter,
+      );
+      expect(await monthly.factsStore.readPayload(storageKey: key), isNull);
+    },
+  );
+
+  test('an incomplete batch item cannot become a closed daily fact', () async {
+    when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
+      (_) async => const Success(
+        AgentSqlBatchExecutionResult(
+          totalCommands: 1,
+          successfulCommands: 1,
+          failedCommands: 0,
+          items: [
+            AgentSqlBatchExecutionItem(
+              index: 0,
+              ok: true,
+              rowCount: 2,
+              rows: [
+                {
+                  'codEmpresa': 1,
+                  'codFilial': 1,
+                  'dataVenda': '2026-06-01',
+                  'qtdVendas': 7,
+                  'valorTotalDiarioVenda': 7.0,
+                },
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    final filter = ResumoTotalDiarioVendasFilter(
+      dataVendaInicio: DateTime(2026, 6),
+      dataVendaFim: DateTime(2026, 6),
+    );
+    final result = await cachingRepo.load(
+      userId: 'u1',
+      agentId: 'a1',
+      filter: filter,
+    );
+    expect(result.exceptionOrNull(), isA<UnknownFailure>());
+    expect(
+      await cachingRepo.factsStore.readPayload(
+        storageKey: strategy.storageKey(
+          userId: 'u1',
+          agentId: 'a1',
+          bucketId: '2026-06-01',
+          rangeFilter: filter,
+        ),
+      ),
+      isNull,
+    );
+  });
 
   test('single-bucket forceRefresh persists via executeSqlBatch', () async {
     when(() => agentQueries.executeSqlBatch(any())).thenAnswer((

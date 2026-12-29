@@ -3,6 +3,7 @@ import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/config/env_keys.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_queries/application/orchestration/agent_query_plan_builder.dart';
+import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_fact_kind.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execution_strategy.dart';
@@ -19,6 +20,7 @@ import 'package:colmeia/features/client_agents/domain/entities/agent_connection_
 import 'package:colmeia/features/overview/data/overview_batch_loader.dart';
 import 'package:colmeia/features/overview/data/repositories/overview_repository_impl.dart';
 import 'package:colmeia/features/overview/domain/entities/overview_agent_query_failure_detail.dart';
+import 'package:colmeia/features/overview/domain/entities/overview_section_request.dart';
 import 'package:colmeia/features/overview/domain/repositories/overview_repository.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -109,6 +111,221 @@ void main() {
       );
     });
   }
+
+  group('overview financial completeness', () {
+    void resolveTargets(int count) {
+      final targets = [
+        for (var i = 1; i <= count; i++)
+          AgentQueryTarget(
+            agentId: 'agent-$i',
+            displayName: 'Agent $i',
+            connectionStatus: AgentConnectionStatus.online,
+            clientToken: 'token-$i',
+            hubConnectedFromApprovedCatalogRow: true,
+          ),
+      ];
+      when(
+        () => batchTargetResolver.resolve(
+          userId: any(named: 'userId'),
+          selectedAgentIds: any(named: 'selectedAgentIds'),
+        ),
+      ).thenAnswer(
+        (_) async => Success(
+          AgentQueryTargetResolution(
+            consideredApprovedTargets: targets,
+            missingClientTokenTargets: const [],
+            consideredApprovedAgentCount: count,
+            selectedAgentIds: targets.map((target) => target.agentId).toSet(),
+            hubPresenceOnlineAgentIdsSnapshot: targets
+                .map((target) => target.agentId)
+                .toSet(),
+          ),
+        ),
+      );
+    }
+
+    test(
+      'home returns the failed per-user item instead of zero KPIs',
+      () async {
+        resolveTargets(1);
+        when(() => batchAgentQueriesRepository.executeSqlBatch(any()))
+            .thenAnswer(
+              (_) async =>
+                  Success(_batchResult(commandCount: 1, failedIndexes: {0})),
+            );
+        final snapshots = await makeRepository()
+            .loadOverviewProgressively(
+              userId: 'u',
+              sectionRequest: OverviewSectionRequest.home,
+            )
+            .toList();
+        expect(snapshots.single.exceptionOrNull(), isA<RpcFailure>());
+        verify(() => batchAgentQueriesRepository.executeSqlBatch(any()))
+            .called(1);
+      },
+    );
+
+    test('a successful empty home report still means zero sales', () async {
+      resolveTargets(1);
+      when(() => batchAgentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+        (_) async => Success(_batchResult(commandCount: 1)),
+      );
+      final result = await makeRepository()
+          .loadOverviewProgressively(
+            userId: 'u',
+            sectionRequest: OverviewSectionRequest.home,
+          )
+          .last;
+      final overview = result.getOrThrow().overview;
+      expect(overview.kpis.totalAmount, 0);
+      expect(overview.hasPartialAgentQueryFailure, isFalse);
+    });
+
+    for (final home in [true, false]) {
+      test(
+        '${home ? 'home' : 'merged dashboard'} excludes failed agents '
+        'from rankings when successful agents have no sales',
+        () async {
+          resolveTargets(2);
+          when(
+            () => batchAgentQueriesRepository.executeSqlBatch(any()),
+          ).thenAnswer((call) async {
+            final request =
+                call.positionalArguments.single as AgentSqlExecuteBatchRequest;
+            final failed = request.agentId == 'agent-2';
+            final userIndex = home ? 0 : 1;
+            return Success(
+              _batchResult(
+                commandCount: request.commands.length,
+                rowsByIndex: {
+                  if (failed && !home) 0: [_mainBatchRow()],
+                },
+                failedIndexes: {if (failed) userIndex},
+              ),
+            );
+          });
+          final repo = makeRepository();
+          final overview = home
+              ? (await repo
+                        .loadOverviewProgressively(
+                          userId: 'u',
+                          sectionRequest: OverviewSectionRequest.home,
+                        )
+                        .last)
+                    .getOrThrow()
+                    .overview
+              : (await repo.loadOverview(userId: 'u')).getOrThrow();
+
+          expect(overview.kpis.totalAmount, 0);
+          expect(overview.agentRankings.map((rank) => rank.agentId), [
+            'agent-1',
+          ]);
+          expect(overview.agentIdsExcludedFromQueryFailure, ['agent-2']);
+          expect(
+            overview.partialQueryFailureDetails.single.source,
+            OverviewAgentQueryFailureSource.userResumo,
+          );
+        },
+      );
+    }
+
+    test('partial user failures exclude only the failed agent and identify the source', () async {
+      resolveTargets(2);
+      when(() => batchAgentQueriesRepository.executeSqlBatch(any()))
+          .thenAnswer((call) async {
+            final request =
+                call.positionalArguments.single as AgentSqlExecuteBatchRequest;
+            return Success(
+              _batchResult(
+                commandCount: request.commands.length,
+                rowsByIndex: {
+                  0: [_mainBatchRow()],
+                  1: [_userRankingBatchRow()],
+                },
+                failedIndexes: request.agentId == 'agent-2' ? {1} : {},
+              ),
+            );
+          });
+      final result = await makeRepository().loadOverview(userId: 'u');
+      final overview = result.getOrThrow();
+      expect(overview.kpis.totalAmount, 100);
+      expect(overview.kpis.totalSalesCount, 1);
+      expect(overview.hasPartialAgentQueryFailure, isTrue);
+      expect(overview.agentIdsExcludedFromQueryFailure, ['agent-2']);
+      expect(
+        overview.partialQueryFailureDetails.single.source,
+        OverviewAgentQueryFailureSource.userResumo,
+      );
+    });
+
+    test(
+      'merged dashboard rejects a capped user item even with valid payments',
+      () async {
+        resolveTargets(1);
+        when(
+          () => batchAgentQueriesRepository.executeSqlBatch(any()),
+        ).thenAnswer((call) async {
+          final request =
+              call.positionalArguments.single as AgentSqlExecuteBatchRequest;
+          return Success(
+            _batchResult(
+              commandCount: request.commands.length,
+              rowsByIndex: {
+                0: [_mainBatchRow()],
+                1: List.filled(
+                  AgentQueriesBoundedResultMaxRows.resumoParcelaPorUsuario,
+                  _userRankingBatchRow(),
+                ),
+              },
+            ),
+          );
+        });
+        final result = await makeRepository().loadOverview(userId: 'u');
+        expect(result.exceptionOrNull(), isA<UnknownFailure>());
+      },
+    );
+
+    test(
+      'an incomplete daily slot fails the chart without replacing valid KPIs',
+      () async {
+        resolveTargets(1);
+        when(
+          () => batchAgentQueriesRepository.executeSqlBatch(any()),
+        ).thenAnswer((call) async {
+          final request =
+              call.positionalArguments.single as AgentSqlExecuteBatchRequest;
+          final daily = _overviewDailyCommandIndexInBatch(request);
+          final batch = _batchResult(
+            commandCount: request.commands.length,
+            rowsByIndex: {
+              0: [_mainBatchRow()],
+              1: [_userRankingBatchRow()],
+            },
+          );
+          batch.items[daily] = AgentSqlBatchExecutionItem(
+            index: daily,
+            ok: true,
+            rowCount: 2,
+            rows: [
+              {
+                'CodEmpresa': 1,
+                'CodFilial': 1,
+                'DataVenda': '2026-04-07',
+                'QtdVendas': 1,
+                'ValorTotalDiarioVenda': 10.0,
+              },
+            ],
+          );
+          return Success(batch);
+        });
+        final overview = (await makeRepository().loadOverview(userId: 'u'))
+            .getOrThrow();
+        expect(overview.dailySalesTrendLoadFailed, isTrue);
+        expect(overview.dailySalesTrend, isEmpty);
+        expect(overview.kpis.totalAmount, 100);
+      },
+    );
+  });
 
   group('OverviewRepositoryImpl', () {
     test(

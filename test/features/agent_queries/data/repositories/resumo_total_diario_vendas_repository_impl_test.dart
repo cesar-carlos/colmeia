@@ -1,6 +1,7 @@
 import 'package:checks/checks.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_total_diario_vendas_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/resumo_total_diario_vendas_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
@@ -9,6 +10,8 @@ import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart';
+
+import '../facts/memory_agent_query_facts_store.dart';
 
 class _MockAgentQueriesRepository extends Mock
     implements AgentQueriesRepository {}
@@ -29,6 +32,120 @@ void main() {
   setUp(() {
     agentQueriesRepository = _MockAgentQueriesRepository();
     repository = ResumoTotalDiarioVendasRepositoryImpl(agentQueriesRepository);
+  });
+
+  group('daily completeness', () {
+    final filter = ResumoTotalDiarioVendasFilter(
+      dataVendaInicio: DateTime(2026, 4),
+      dataVendaFim: DateTime(2026, 4, 30),
+    );
+    final rows = List.generate(
+      120,
+      (i) => <String, dynamic>{
+        'CodEmpresa': 1,
+        'CodFilial': 1 + i ~/ 30,
+        'DataVenda': '2026-04-${(i % 30 + 1).toString().padLeft(2, '0')}',
+        'QtdVendas': 1,
+        'ValorTotalDiarioVenda': 10.0,
+      },
+    );
+
+    test(
+      'all 120 branch-days replace obsolete daily facts and are reused',
+      () async {
+        final cached = CachingResumoTotalDiarioVendasRepositoryImpl(
+          delegate: repository,
+          factsStore: memoryAgentQueryFactsStore(),
+          clock: () => DateTime(2026, 5),
+        );
+        final key = cached.strategy.storageKey(
+          userId: 'u',
+          agentId: 'a',
+          bucketId: '2026-04-01',
+          rangeFilter: filter,
+        );
+        await cached.factsStore.writePayload(
+          storageKey: key,
+          payload: cached.strategy.encodePayload([]),
+          schemaVersion: 1,
+        );
+        when(() => agentQueriesRepository.executeSql(any())).thenAnswer((
+          invocation,
+        ) async {
+          final request =
+              invocation.positionalArguments.single as AgentSqlExecuteRequest;
+          expect(request.namedParams['dataVendaInicio'], '2026-04-01');
+          expect(request.namedParams['dataVendaFim'], '2026-04-30');
+          final cap = request.executeOptions!.maxRows!;
+          expect(request.sql, contains('SELECT TOP $cap'));
+          expect(cap, greaterThan(rows.length));
+          return Success(
+            AgentSqlExecutionResult(rows: rows, rowCount: rows.length),
+          );
+        });
+        for (var pass = 0; pass < 2; pass++) {
+          final result = await cached.load(
+            userId: 'u',
+            agentId: 'a',
+            filter: filter,
+          );
+          final sales = result.getOrThrow();
+          expect(sales, hasLength(120));
+          expect(
+            sales.fold<double>(
+              0,
+              (sum, row) => sum + row.valorTotalDiarioVenda,
+            ),
+            1200,
+          );
+        }
+        verify(() => agentQueriesRepository.executeSql(any())).called(1);
+      },
+    );
+
+    for (final capped in [false, true]) {
+      test(
+        'rejects ${capped ? 'capped' : 'mismatched'} results before caching any days',
+        () async {
+          final cached = CachingResumoTotalDiarioVendasRepositoryImpl(
+            delegate: repository,
+            factsStore: memoryAgentQueryFactsStore(),
+            clock: () => DateTime(2026, 5),
+          );
+          final response = capped
+              ? List.filled(
+                  AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas,
+                  rows.first,
+                )
+              : rows.take(100).toList();
+          when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
+            (_) async => Success(
+              AgentSqlExecutionResult(
+                rows: response,
+                rowCount: capped ? response.length : rows.length,
+              ),
+            ),
+          );
+          final result = await cached.load(
+            userId: 'u',
+            agentId: 'a',
+            filter: filter,
+          );
+          expect(result.exceptionOrNull(), isA<UnknownFailure>());
+          expect(
+            await cached.factsStore.readPayload(
+              storageKey: cached.strategy.storageKey(
+                userId: 'u',
+                agentId: 'a',
+                bucketId: '2026-04-01',
+                rangeFilter: filter,
+              ),
+            ),
+            isNull,
+          );
+        },
+      );
+    }
   });
 
   test('returns validation failure when date range is invalid', () async {

@@ -16,7 +16,4 @@ abstract final class SalesMonthlyPnlBatchLoadConfig {
 
   static const int monthlyWarnMaxRows =
       AgentQueriesBoundedResultMaxRows.resumoProdutoVendaLucratividadeMensal;
-
-  static const int dailyWarnMaxRows =
-      AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas;
 }

@@ -93,6 +93,7 @@ class ResumoParcelaPorUsuarioRepositoryImpl
       agentId: agentId.trim(),
       unexpectedRowsLogMessage:
           'Unexpected row shape for ResumoParcelaPorUsuario',
+      maxRows: AgentQueriesBoundedResultMaxRows.resumoParcelaPorUsuario,
       mapExecution: _mapExecutionToRows,
     );
   }

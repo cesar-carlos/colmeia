@@ -30,7 +30,7 @@ abstract final class ResumoParcelasAnualSql {
   /// becomes hot.
   static const String _queryHead =
       '''
-    SELECT TOP ${AgentQueriesBoundedResultMaxRows.sqlReturnRowCap}
+    SELECT TOP ${AgentQueriesBoundedResultMaxRows.resumoParcelasAnual}
       CodEmpresa,
       CodFilial,
       AnoDataVenda,

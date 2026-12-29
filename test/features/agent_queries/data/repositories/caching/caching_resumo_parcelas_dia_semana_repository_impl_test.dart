@@ -1,4 +1,3 @@
-import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_parcelas_dia_semana_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_parcelas_dia_semana_repository_impl.dart';
@@ -28,6 +27,37 @@ void main() {
         clock: () => clock,
       );
     });
+
+    test(
+      'reloads only the partial edges and merges a cached leap February once',
+      () async {
+        final filter = ResumoParcelasDiaSemanaFilter(
+          dataVendaInicio: DateTime(2024, 1, 30, 10),
+          dataVendaFim: DateTime(2024, 3, 3, 18),
+          codVendedor: 7,
+        );
+        for (var pass = 0; pass < 2; pass++) {
+          final result = await cachingRepo.load(
+            userId: 'u',
+            agentId: 'a',
+            filter: filter,
+          );
+          expect(result.getOrThrow().single.qtdVendas, 34);
+          expect(result.getOrThrow().single.valorParcela, 340);
+        }
+        expect(
+          delegate.filters.map((f) => (f.dataVendaInicio, f.dataVendaFim)),
+          [
+            (DateTime(2024, 1, 30), DateTime(2024, 1, 31)),
+            (DateTime(2024, 2), DateTime(2024, 2, 29)),
+            (DateTime(2024, 3), DateTime(2024, 3, 3)),
+            (DateTime(2024, 1, 30), DateTime(2024, 1, 31)),
+            (DateTime(2024, 3), DateTime(2024, 3, 3)),
+          ],
+        );
+        expect(delegate.filters.every((f) => f.codVendedor == 7), isTrue);
+      },
+    );
 
     test(
       'defaultLoad reads closed month bucket from store without delegate',
@@ -71,6 +101,7 @@ void main() {
 
 final class _FakeDelegate implements ResumoParcelasDiaSemanaRepository {
   int loadCount = 0;
+  final filters = <ResumoParcelasDiaSemanaFilter>[];
 
   @override
   Future<AppResult<List<ResumoParcelasDiaSemanaRow>>> load({
@@ -85,6 +116,18 @@ final class _FakeDelegate implements ResumoParcelasDiaSemanaRepository {
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
   }) async {
     loadCount++;
-    return const Success<List<ResumoParcelasDiaSemanaRow>, AppFailure>([]);
+    filters.add(filter);
+    final days =
+        filter.dataVendaFim.difference(filter.dataVendaInicio).inDays + 1;
+    return Success([
+      ResumoParcelasDiaSemanaRow(
+        codEmpresa: 1,
+        codFilial: 1,
+        diaSemanaNumero: 1,
+        diaSemana: 'Segunda',
+        qtdVendas: days,
+        valorParcela: days * 10.0,
+      ),
+    ]);
   }
 }

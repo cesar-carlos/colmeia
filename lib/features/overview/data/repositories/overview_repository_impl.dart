@@ -230,15 +230,19 @@ class OverviewRepositoryImpl implements OverviewRepository {
           batchResults,
           (result) => result.lucratividadeFailure,
         );
+        // The payment fallback ranks every entry, including empty ones.
+        final failedAgentIds = report.failedAgentIds;
+        final rowsByAgentId = report.rowsByAgentId;
+        failedAgentIds.forEach(rowsByAgentId.remove);
         final overview = _assembler.buildOverview(
           _sectionMapper.mapOverviewRows(report.mergedRows),
-          rowsByAgentId: _sectionMapper.mapRowsByAgentId(report.rowsByAgentId),
+          rowsByAgentId: _sectionMapper.mapRowsByAgentId(rowsByAgentId),
           agentDisplayNamesById: resolveAgentDisplayNames(report),
           periodStart: period.start,
           periodEnd: period.end,
           approvedAgentCount: report.consideredApprovedAgentCount,
           rowLabels: resolvedRowLabels,
-          agentIdsExcludedFromQueryFailure: report.failedAgentIds,
+          agentIdsExcludedFromQueryFailure: failedAgentIds,
           agentNamesExcludedFromQueryFailure: report.failedAgentNames,
           agentIdsMissingClientToken: report.missingClientTokenAgentIds,
           agentNamesMissingClientToken: report.missingClientTokenAgentNames,
@@ -283,7 +287,15 @@ class OverviewRepositoryImpl implements OverviewRepository {
               ),
           mainResumoHadPlannedTargets: report.plannedTargets.isNotEmpty,
           partialQueryFailureDetails: <OverviewAgentQueryFailureDetail>[
-            ...overviewPartialFailuresFromParticipants(report.participants),
+            ...overviewPartialFailuresFromParticipants(
+              report.participants,
+              failedUserResumoAgentIds: {
+                for (final batch in batchResults)
+                  if (batch.userRankingFailure != null &&
+                      identical(batch.mainFailure, batch.userRankingFailure))
+                    batch.target.agentId,
+              },
+            ),
             ..._sectionMapper.lucratividadePartialFailureDetails(batchResults),
             ..._sectionMapper.sectionPartialFailureDetails(
               batchResults,

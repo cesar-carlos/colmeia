@@ -108,13 +108,13 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
           : result;
     }
 
-    final clock = _clock();
     final plan = _strategy.planBuckets(
       filter: filter,
-      clock: clock,
+      clock: _clock(),
       policy: cachePolicy,
     );
 
+    final closedBucketIds = plan.closedBucketIds.toSet();
     final prefetchedPayloads = await _readClosedBucketPayloads(
       userId: userId,
       agentId: agentId,
@@ -146,9 +146,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
             agentId: agentId,
             rangeFilter: filter,
             needNetworkBucketIds: needNetworkBucketIds,
-            plan: plan,
             cachePolicy: cachePolicy,
-            clock: clock,
+            closedBucketIds: closedBucketIds,
             clientToken: clientToken,
             bridgeTimeoutMs: bridgeTimeoutMs,
             hubPresenceOnlineAgentIdsSnapshot:
@@ -164,9 +163,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         agentId: agentId,
         rangeFilter: filter,
         networkBucketIds: needNetworkBucketIds,
-        plan: plan,
         cachePolicy: cachePolicy,
-        clock: clock,
+        closedBucketIds: closedBucketIds,
         clientToken: clientToken,
         bridgeTimeoutMs: bridgeTimeoutMs,
         hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
@@ -187,9 +185,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         agentId: agentId,
         rangeFilter: filter,
         bucketId: bucketId,
-        plan: plan,
         cachePolicy: cachePolicy,
-        clock: clock,
+        closedBucketIds: closedBucketIds,
         forceNetwork: needNetworkBucketIds.contains(bucketId),
         prefetchedPayload:
             prefetchedPayloads[_strategy.storageKey(
@@ -258,9 +255,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     required String agentId,
     required Filter rangeFilter,
     required List<String> needNetworkBucketIds,
-    required AgentQueryBucketPlan plan,
     required AgentQueryLoadPolicy cachePolicy,
-    required DateTime clock,
+    required Set<String> closedBucketIds,
     String? clientToken,
     int? bridgeTimeoutMs,
     Set<String>? hubPresenceOnlineAgentIdsSnapshot,
@@ -279,7 +275,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
             rangeFilter: rangeFilter,
             needNetworkBucketIds: run,
             cachePolicy: cachePolicy,
-            clock: clock,
+            closedBucketIds: closedBucketIds,
             clientToken: clientToken,
             bridgeTimeoutMs: bridgeTimeoutMs,
             hubPresenceOnlineAgentIdsSnapshot:
@@ -301,9 +297,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
           agentId: agentId,
           rangeFilter: rangeFilter,
           networkBucketIds: singles,
-          plan: plan,
           cachePolicy: cachePolicy,
-          clock: clock,
+          closedBucketIds: closedBucketIds,
           clientToken: clientToken,
           bridgeTimeoutMs: bridgeTimeoutMs,
           hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
@@ -371,7 +366,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     required Filter rangeFilter,
     required List<String> needNetworkBucketIds,
     required AgentQueryLoadPolicy cachePolicy,
-    required DateTime clock,
+    required Set<String> closedBucketIds,
     String? clientToken,
     int? bridgeTimeoutMs,
     Set<String>? hubPresenceOnlineAgentIdsSnapshot,
@@ -427,7 +422,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       }
 
       if (_canPersist(cacheGeneration, cancelScope) &&
-          _strategy.isBucketClosed(bucketId: bucketId, clock: clock) &&
+          closedBucketIds.contains(bucketId) &&
           ConsolidationCatalog.mayPersist(
             factKind: _strategy.factKind,
             writer: _strategy.queryKey,
@@ -576,9 +571,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     required String agentId,
     required Filter rangeFilter,
     required List<String> networkBucketIds,
-    required AgentQueryBucketPlan plan,
     required AgentQueryLoadPolicy cachePolicy,
-    required DateTime clock,
+    required Set<String> closedBucketIds,
     String? clientToken,
     int? bridgeTimeoutMs,
     Set<String>? hubPresenceOnlineAgentIdsSnapshot,
@@ -685,6 +679,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
           i,
           batchSupport.mapRow,
           operation: batchSupport.operation,
+          maxRows: batchSupport.batchMaxRows,
         );
         if (mapped.failure != null) {
           results[bucketId] = Failure<List<Row>, AppFailure>(mapped.failure!);
@@ -700,7 +695,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         }
 
         if (_canPersist(cacheGeneration, cancelScope) &&
-            _strategy.isBucketClosed(bucketId: bucketId, clock: clock) &&
+            closedBucketIds.contains(bucketId) &&
             ConsolidationCatalog.mayPersist(
               factKind: _strategy.factKind,
               writer: _strategy.queryKey,
@@ -733,9 +728,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     required String agentId,
     required Filter rangeFilter,
     required String bucketId,
-    required AgentQueryBucketPlan plan,
     required AgentQueryLoadPolicy cachePolicy,
-    required DateTime clock,
+    required Set<String> closedBucketIds,
     bool forceNetwork = false,
     List<int>? prefetchedPayload,
     AppResult<List<Row>>? prefetchedNetworkResult,
@@ -748,9 +742,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
-    final needsNetwork =
-        forceNetwork || plan.networkBucketIds.contains(bucketId);
-    final isClosed = _strategy.isBucketClosed(bucketId: bucketId, clock: clock);
+    final isClosed = closedBucketIds.contains(bucketId);
     final storageKey = _strategy.storageKey(
       userId: userId,
       agentId: agentId,
@@ -758,7 +750,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       rangeFilter: rangeFilter,
     );
 
-    if (!needsNetwork && cachePolicy != AgentQueryLoadPolicy.forceRefresh) {
+    if (!forceNetwork && cachePolicy != AgentQueryLoadPolicy.forceRefresh) {
       final cached =
           prefetchedPayload ??
           await _factsStore.readPayload(

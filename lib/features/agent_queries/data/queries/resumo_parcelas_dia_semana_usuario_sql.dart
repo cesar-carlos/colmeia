@@ -36,7 +36,7 @@ abstract final class ResumoParcelasDiaSemanaUsuarioSql {
   /// [ResumoParcelasSqlDimensionFilters]).
   static const String _queryHead =
       '''
-    SELECT TOP ${AgentQueriesBoundedResultMaxRows.sqlReturnRowCap}
+    SELECT TOP ${AgentQueriesBoundedResultMaxRows.resumoParcelasDiaSemanaUsuario}
       CodEmpresa,
       CodFilial,
       NomeUsuario,

@@ -79,20 +79,20 @@ void main() {
     );
   });
 
-  test('executeSqlBatch once and maps both chart payloads', () async {
+  void stubBothCharts({required int dailyRowCount}) {
     when(
       () => repository.executeSqlBatch(
         any(),
         cancelScope: any(named: 'cancelScope'),
       ),
     ).thenAnswer(
-      (_) async => const Success<AgentSqlBatchExecutionResult, AppFailure>(
+      (_) async => Success<AgentSqlBatchExecutionResult, AppFailure>(
         AgentSqlBatchExecutionResult(
           totalCommands: 2,
           successfulCommands: 2,
           failedCommands: 0,
           items: <AgentSqlBatchExecutionItem>[
-            AgentSqlBatchExecutionItem(
+            const AgentSqlBatchExecutionItem(
               index: 0,
               ok: true,
               rowCount: 1,
@@ -115,8 +115,8 @@ void main() {
             AgentSqlBatchExecutionItem(
               index: 1,
               ok: true,
-              rowCount: 1,
-              rows: <Map<String, dynamic>>[
+              rowCount: dailyRowCount,
+              rows: const <Map<String, dynamic>>[
                 <String, dynamic>{
                   'CodEmpresa': 1,
                   'CodFilial': 1,
@@ -130,7 +130,10 @@ void main() {
         ),
       ),
     );
+  }
 
+  test('executeSqlBatch once and maps both chart payloads', () async {
+    stubBothCharts(dailyRowCount: 1);
     final result = await useCase(
       userId: 'user-1',
       agentId: 'agent-1',
@@ -154,6 +157,22 @@ void main() {
     check(july.venda).equals(100);
     check(july.lucro).equals(60);
     check(result.dailyPoints.any((point) => point.salesAmount == 55)).isTrue();
+  });
+
+  test('incomplete daily results preserve the monthly chart', () async {
+    stubBothCharts(dailyRowCount: 2);
+    final result = await useCase(
+      userId: 'user-1',
+      agentId: 'agent-1',
+      anchor: const DashboardYearMonth(year: 2026, month: 7),
+      clientToken: 'token-1',
+    );
+
+    check(result.monthlyLoadFailed).isFalse();
+    check(result.monthlyPoints.last.venda).equals(100);
+    check(result.dailyLoadFailed).isTrue();
+    expect(result.dailyLoadFailure, isA<UnknownFailure>());
+    check(result.dailyPoints).isEmpty();
   });
 
   test(

@@ -114,13 +114,19 @@ final class OverviewMainBatchRunner {
       byIndex,
       indexes.userRanking,
       (row) => ResumoParcelaPorUsuarioRowModel.fromMap(row).toEntity(),
+      maxRows: math.min(
+        _maxRows,
+        AgentQueriesBoundedResultMaxRows.resumoParcelaPorUsuario,
+      ),
     );
 
     return OverviewBatchTargetResult(
       target: target,
       elapsedMs: elapsedMs,
       mainRows: main.rows,
-      mainFailure: main.failure,
+      // The per-user item supplies distinct sale counts and ticket averages.
+      // Exclude the target from totals if that requested item failed.
+      mainFailure: main.failure ?? userRanking.failure,
       userRankingRows: userRanking.rows,
       userRankingFailure: userRanking.failure,
     );

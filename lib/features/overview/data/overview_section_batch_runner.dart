@@ -1,6 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
-import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_read_only_batch_options.dart';
 import 'package:colmeia/features/agent_queries/data/models/resumo_parcelas_dia_semana_row_model.dart';
@@ -16,7 +17,6 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_e
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_dia_semana_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_dia_semana_row.dart';
-import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_dia_semana_usuario_row.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_mensal_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_mensal_row.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_produto_venda_lucratividade_row.dart';
@@ -237,99 +237,47 @@ final class OverviewSectionBatchRunner {
       for (final item in execution.items) item.index: item,
     };
 
-    final monthly = indexes.monthly == null
-        ? const OverviewSqlBatchItemRowsResult<ResumoParcelasMensalRow>(
-            rows: <ResumoParcelasMensalRow>[],
-          )
-        : OverviewSqlBatchItemRowsMapper.mapRowsForIndex(
-            byIndex,
-            indexes.monthly!,
-            (row) => ResumoParcelasMensalRowModel.fromMap(row).toEntity(),
-          );
-    if (indexes.monthly != null) {
-      _warnIfReachedMaxRows(
-        target: target,
-        section: 'monthly',
-        rowCount: monthly.rows.length,
-        maxRows: AgentQueriesBoundedResultMaxRows.resumoParcelasMensal,
-      );
-    }
-    final weekday = indexes.weekday == null
-        ? const OverviewSqlBatchItemRowsResult<ResumoParcelasDiaSemanaRow>(
-            rows: <ResumoParcelasDiaSemanaRow>[],
-          )
-        : OverviewSqlBatchItemRowsMapper.mapRowsForIndex(
-            byIndex,
-            indexes.weekday!,
-            (row) => ResumoParcelasDiaSemanaRowModel.fromMap(row).toEntity(),
-          );
-    if (indexes.weekday != null) {
-      _warnIfReachedMaxRows(
-        target: target,
-        section: 'weekday',
-        rowCount: weekday.rows.length,
-        maxRows: AgentQueriesBoundedResultMaxRows.resumoParcelasDiaSemana,
-      );
-    }
-    final daily = indexes.daily == null
-        ? const OverviewSqlBatchItemRowsResult<ResumoTotalDiarioVendasRow>(
-            rows: <ResumoTotalDiarioVendasRow>[],
-          )
-        : OverviewSqlBatchItemRowsMapper.mapRowsForIndex(
-            byIndex,
-            indexes.daily!,
-            (row) => ResumoTotalDiarioVendasRowModel.fromMap(row).toEntity(),
-          );
-    if (indexes.daily != null) {
-      _warnIfReachedMaxRows(
-        target: target,
-        section: 'daily',
-        rowCount: daily.rows.length,
-        maxRows: AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas,
-      );
-    }
-    final weekdayUser = indexes.weekdayUser == null
-        ? const OverviewSqlBatchItemRowsResult<
-            ResumoParcelasDiaSemanaUsuarioRow
-          >(
-            rows: <ResumoParcelasDiaSemanaUsuarioRow>[],
-          )
-        : OverviewSqlBatchItemRowsMapper.mapRowsForIndex(
-            byIndex,
-            indexes.weekdayUser!,
-            (row) =>
-                ResumoParcelasDiaSemanaUsuarioRowModel.fromMap(row).toEntity(),
-          );
-    if (indexes.weekdayUser != null) {
-      _warnIfReachedMaxRows(
-        target: target,
-        section: 'weekdayUser',
-        rowCount: weekdayUser.rows.length,
-        maxRows:
-            AgentQueriesBoundedResultMaxRows.resumoParcelasDiaSemanaUsuario,
-      );
-    }
-    final lucratividade = indexes.lucratividade == null
-        ? const OverviewSqlBatchItemRowsResult<
-            ResumoProdutoVendaLucratividadeRow
-          >(
-            rows: <ResumoProdutoVendaLucratividadeRow>[],
-          )
-        : OverviewSqlBatchItemRowsMapper.mapRowsForIndex(
-            byIndex,
-            indexes.lucratividade!,
-            (row) =>
-                ResumoProdutoVendaLucratividadeRowModel.fromMap(row).toEntity(),
-          );
-    if (indexes.lucratividade != null) {
-      _warnIfReachedMaxRows(
-        target: target,
-        section: 'lucratividade',
-        rowCount: lucratividade.rows.length,
-        maxRows:
-            AgentQueriesBoundedResultMaxRows.resumoProdutoVendaLucratividade,
-      );
-    }
+    final monthly = OverviewSqlBatchItemRowsMapper.mapRowsForOptionalIndex(
+      byIndex,
+      indexes.monthly,
+      (row) => ResumoParcelasMensalRowModel.fromMap(row).toEntity(),
+      maxRows: math.min(
+        _maxRows,
+        AgentQueriesBoundedResultMaxRows.resumoParcelasMensal,
+      ),
+    );
+    final weekday = OverviewSqlBatchItemRowsMapper.mapRowsForOptionalIndex(
+      byIndex,
+      indexes.weekday,
+      (row) => ResumoParcelasDiaSemanaRowModel.fromMap(row).toEntity(),
+      maxRows: _maxRows,
+    );
+    final daily = OverviewSqlBatchItemRowsMapper.mapRowsForOptionalIndex(
+      byIndex,
+      indexes.daily,
+      (row) => ResumoTotalDiarioVendasRowModel.fromMap(row).toEntity(),
+      maxRows: math.min(
+        _maxRows,
+        AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas,
+      ),
+    );
+    final weekdayUser = OverviewSqlBatchItemRowsMapper.mapRowsForOptionalIndex(
+      byIndex,
+      indexes.weekdayUser,
+      (row) => ResumoParcelasDiaSemanaUsuarioRowModel.fromMap(row).toEntity(),
+      maxRows: math.min(
+        _maxRows,
+        AgentQueriesBoundedResultMaxRows.resumoParcelasDiaSemanaUsuario,
+      ),
+    );
+    final lucratividade =
+        OverviewSqlBatchItemRowsMapper.mapRowsForOptionalIndex(
+          byIndex,
+          indexes.lucratividade,
+          (row) =>
+              ResumoProdutoVendaLucratividadeRowModel.fromMap(row).toEntity(),
+          maxRows: _maxRows,
+        );
 
     return OverviewBatchTargetResult(
       target: target,
@@ -385,26 +333,5 @@ final class OverviewSectionBatchRunner {
       return (execution: null, failure: result.exceptionOrNull());
     }
     return (execution: execution, failure: null);
-  }
-
-  void _warnIfReachedMaxRows({
-    required AgentQueryTarget target,
-    required String section,
-    required int rowCount,
-    required int maxRows,
-  }) {
-    if (rowCount < maxRows) {
-      return;
-    }
-    AppLogger.warning(
-      'Overview batch section reached max_rows cap (possible truncation)',
-      context: <String, Object?>{
-        'operation': 'loadOverviewBatch',
-        'section': section,
-        'agentId': target.agentId,
-        'rowCount': rowCount,
-        'maxRows': maxRows,
-      },
-    );
   }
 }

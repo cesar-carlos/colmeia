@@ -27,7 +27,7 @@ abstract final class AgentQueriesBoundedResultMaxRows {
   static const int resumoParcelaFormaPagamento = 5000;
 
   /// Company, branch, and sale user; aligned with the query's final `TOP`.
-  static const int resumoParcelaPorUsuario = sqlReturnRowCap;
+  static const int resumoParcelaPorUsuario = 5000;
 
   /// Same cardinality as `resumoParcelaFormaPagamento` (por-mes report).
   static const int resumoParcelasFormaPagamentoPorMes = 5000;
@@ -42,7 +42,8 @@ abstract final class AgentQueriesBoundedResultMaxRows {
   static const int resumoTotalDiarioVendas = 8000;
 
   /// Daily branch municipality buckets; aligned with the query's final `TOP`.
-  static const int resumoTotalVendasMunicipioFilialDiario = sqlReturnRowCap;
+  static const int resumoTotalVendasMunicipioFilialDiario =
+      resumoTotalDiarioVendas;
 
   /// One row per company and branch for the sales live map period aggregate.
   static const int resumoTotalVendasMunicipioFilialPeriodo = 2000;

@@ -91,7 +91,8 @@ void main() {
               () => agentQueriesRepository.executeSql(captureAny()),
             ).captured.single
             as AgentSqlExecuteRequest;
-    check(request.executeOptions!.maxRows).equals(100);
-    check(request.sql).contains('SELECT TOP 100');
+    check(request.executeOptions!.maxRows!).isGreaterThan(100);
+    check(request.sql)
+        .contains('SELECT TOP ${request.executeOptions!.maxRows}');
   });
 }

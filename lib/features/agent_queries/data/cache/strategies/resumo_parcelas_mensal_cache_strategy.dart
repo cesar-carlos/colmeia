@@ -27,7 +27,7 @@ final class ResumoParcelasMensalCacheStrategy
   AgentQueryFactKind get factKind => AgentQueryFactKind.monthlyParcels;
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   ConsolidationStorageMode get storageMode =>
@@ -39,39 +39,11 @@ final class ResumoParcelasMensalCacheStrategy
     required DateTime clock,
     required AgentQueryLoadPolicy policy,
   }) {
-    final months = CalendarBucketClosure.monthsInRange(
+    return AgentQueryBucketPlan.calendarMonths(
       start: filter.dataVendaInicio,
       end: filter.dataVendaFim,
-    );
-    final allIds = months
-        .map(
-          (m) =>
-              CalendarBucketClosure.monthBucketId(year: m.year, month: m.month),
-        )
-        .toList();
-    final closedIds = <String>[];
-    final openIds = <String>[];
-    for (final month in months) {
-      final id = CalendarBucketClosure.monthBucketId(
-        year: month.year,
-        month: month.month,
-      );
-      if (isBucketClosed(bucketId: id, clock: clock)) {
-        closedIds.add(id);
-      } else {
-        openIds.add(id);
-      }
-    }
-
-    final networkIds = policy == AgentQueryLoadPolicy.forceRefresh
-        ? List<String>.from(allIds)
-        : List<String>.from(openIds);
-
-    return AgentQueryBucketPlan(
-      allBucketIdsInRange: allIds,
-      closedBucketIds: closedIds,
-      openBucketIds: openIds,
-      networkBucketIds: networkIds,
+      clock: clock,
+      policy: policy,
     );
   }
 
@@ -84,14 +56,14 @@ final class ResumoParcelasMensalCacheStrategy
     if (parsed == null) {
       return rangeFilter;
     }
-    final start = DateTime(parsed.year, parsed.month);
-    final end = DateTime(
-      parsed.year,
-      parsed.month + 1,
-    ).subtract(const Duration(microseconds: 1));
+    final slice = CalendarBucketClosure.monthSlice(
+      month: parsed,
+      start: rangeFilter.dataVendaInicio,
+      end: rangeFilter.dataVendaFim,
+    );
     return ResumoParcelasMensalFilter(
-      dataVendaInicio: start,
-      dataVendaFim: end,
+      dataVendaInicio: slice.start,
+      dataVendaFim: slice.end,
       origem: rangeFilter.origem,
       geraFinanceiro: rangeFilter.geraFinanceiro,
       preVenda: rangeFilter.preVenda,
@@ -133,14 +105,17 @@ final class ResumoParcelasMensalCacheStrategy
     if (startParsed == null || endParsed == null) {
       return rangeFilter;
     }
-    final start = DateTime(startParsed.year, startParsed.month);
-    final end = DateTime(
-      endParsed.year,
-      endParsed.month + 1,
-    ).subtract(const Duration(microseconds: 1));
+    final first = filterForBucket(
+      rangeFilter: rangeFilter,
+      bucketId: sorted.first,
+    );
+    final last = filterForBucket(
+      rangeFilter: rangeFilter,
+      bucketId: sorted.last,
+    );
     return ResumoParcelasMensalFilter(
-      dataVendaInicio: start,
-      dataVendaFim: end,
+      dataVendaInicio: first.dataVendaInicio,
+      dataVendaFim: last.dataVendaFim,
       origem: rangeFilter.origem,
       geraFinanceiro: rangeFilter.geraFinanceiro,
       preVenda: rangeFilter.preVenda,

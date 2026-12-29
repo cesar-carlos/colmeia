@@ -31,7 +31,7 @@ import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result
 abstract final class ResumoTotalDiarioVendasSql {
   static const String query =
       '''
-SELECT TOP ${AgentQueriesBoundedResultMaxRows.sqlReturnRowCap}
+SELECT TOP ${AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas}
   CodEmpresa,
   CodFilial,
   DataVenda,

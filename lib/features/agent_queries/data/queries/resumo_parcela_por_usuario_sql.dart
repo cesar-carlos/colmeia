@@ -7,11 +7,8 @@ import 'package:colmeia/features/agent_queries/data/queries/parcela_produto_vend
 /// across multi-payment sales. Same inner slice as
 /// `ResumoParcelaFormaPagamentoSql` for troco semantics.
 ///
-/// **Overview note:** the home overview main `sql.executeBatch` runs this
-/// query together with `ResumoParcelaPorUsuarioSql` (same period parameters).
-/// If the per-user batch item fails or returns no rows, operator rankings fall
-/// back to payment-method aggregation in
-/// `overview_user_rankings_override_policy.dart`.
+/// The overview uses this aggregate for KPIs. A failed item excludes that
+/// agent from the totals to avoid presenting incomplete counts as valid.
 abstract final class ResumoParcelaPorUsuarioSql {
   static const String _queryHead =
       '''

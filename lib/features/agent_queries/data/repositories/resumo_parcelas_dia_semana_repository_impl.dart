@@ -101,6 +101,7 @@ class ResumoParcelasDiaSemanaRepositoryImpl
       agentId: agentId.trim(),
       unexpectedRowsLogMessage:
           'Unexpected row shape for ResumoParcelasDiaSemana',
+      maxRows: AgentQueriesBoundedResultMaxRows.resumoParcelasDiaSemana,
       mapExecution: (executionResult) => _mapExecutionToRows(
         executionResult,
         agentId: agentId.trim(),

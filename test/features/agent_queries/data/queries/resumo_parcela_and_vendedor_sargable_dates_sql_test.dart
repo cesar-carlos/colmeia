@@ -37,17 +37,32 @@ void main() {
     }
   });
 
-  test('queries that stalled in e2e cap the outer result', () {
-    const top =
-        'SELECT TOP ${AgentQueriesBoundedResultMaxRows.sqlReturnRowCap}';
-    final capped = <String>[
-      ResumoParcelaPorUsuarioSql.query,
-      ResumoParcelasAnualSql.query(),
-      ResumoParcelasDiaSemanaUsuarioSql.query(),
-      ResumoVendasDiariasPorVendedorSql.query(),
-      ResumoTotalDiarioVendasSql.query,
-      ResumoTotalVendasMunicipioFilialDiarioSql.query,
-    ];
+  test(
+    'sales summaries use their transport caps instead of the catalog limit',
+    () {
+      final capped = <String, int>{
+        ResumoParcelaPorUsuarioSql.query:
+            AgentQueriesBoundedResultMaxRows.resumoParcelaPorUsuario,
+        ResumoParcelasAnualSql.query():
+            AgentQueriesBoundedResultMaxRows.resumoParcelasAnual,
+        ResumoParcelasDiaSemanaUsuarioSql.query():
+            AgentQueriesBoundedResultMaxRows.resumoParcelasDiaSemanaUsuario,
+        ResumoVendasDiariasPorVendedorSql.query():
+            AgentQueriesBoundedResultMaxRows.resumoVendasDiariasPorVendedor,
+        ResumoTotalDiarioVendasSql.query:
+            AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas,
+        ResumoTotalVendasMunicipioFilialDiarioSql.query:
+            AgentQueriesBoundedResultMaxRows
+                .resumoTotalVendasMunicipioFilialDiario,
+      };
+      for (final entry in capped.entries) {
+        expect(entry.value, greaterThan(100));
+        expect(entry.key.trimLeft(), startsWith('SELECT TOP ${entry.value}\n'));
+      }
+    },
+  );
+
+  test('payment summaries keep their bounded outer results', () {
     for (final sql in [
       ResumoParcelaFormaPagamentoSql.query,
       ResumoParcelaFormaPagamentoSqlV2.query,
@@ -60,10 +75,8 @@ void main() {
     check(ResumoParcelaFormaPagamentoDiarioSql.query).contains(
       'SELECT TOP ${AgentQueriesBoundedResultMaxRows.resumoParcelaFormaPagamentoDiario}',
     );
-    for (final sql in capped) {
-      check(sql).contains(top);
-    }
-    check(ResumoParcelasDiaSemanaSql.query().contains(top)).isFalse();
-    check(ResumoParcelasMensalSql.query().contains(top)).isFalse();
+    check(ResumoParcelasDiaSemanaSql.query().contains('SELECT TOP 100'))
+        .isFalse();
+    check(ResumoParcelasMensalSql.query().contains('SELECT TOP 100')).isFalse();
   });
 }

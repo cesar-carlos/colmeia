@@ -82,6 +82,40 @@ void main() {
     );
   });
 
+  test(
+    'monthly facts exclude both partial boundaries of a custom range',
+    () async {
+      await persister.persistMonthlyRows(
+        userId: 'user-1',
+        agentId: 'agent-1',
+        filter: ResumoParcelasMensalFilter(
+          dataVendaInicio: DateTime(2026, 1, 20),
+          dataVendaFim: DateTime(2026, 3, 10),
+        ),
+        rows: [
+          for (final month in [1, 2, 3])
+            ResumoParcelasMensalRow(
+              codEmpresa: 1,
+              codFilial: 1,
+              ano: 2026,
+              mes: month,
+              anoMes: '2026/0$month',
+              qtdVendas: 1,
+              valorParcela: 10,
+            ),
+        ],
+      );
+      final writes = verify(
+        () => factsStore.writePayload(
+          storageKey: captureAny(named: 'storageKey'),
+          payload: any(named: 'payload'),
+          schemaVersion: any(named: 'schemaVersion'),
+        ),
+      ).captured;
+      expect(writes.single, endsWith(':2026-02'));
+    },
+  );
+
   test('persistMonthlyRows writes closed month buckets', () async {
     final filter = ResumoParcelasMensalFilter(
       dataVendaInicio: DateTime(2026),

@@ -98,6 +98,7 @@ class ResumoVendasDiariasPorVendedorRepositoryImpl
       agentId: agentId.trim(),
       unexpectedRowsLogMessage:
           'Unexpected row shape for ResumoVendasDiariasPorVendedor',
+      maxRows: AgentQueriesBoundedResultMaxRows.resumoVendasDiariasPorVendedor,
       mapExecution: _mapExecutionToRows,
     );
   }

@@ -2,9 +2,11 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execu
 import 'package:colmeia/features/overview/domain/entities/overview_agent_query_failure_detail.dart';
 
 /// Maps merge-all participants with failures into detail rows for the UI.
-List<OverviewAgentQueryFailureDetail> overviewPartialFailuresFromParticipants<
-  Row
->(Iterable<AgentQueryExecutionParticipant<Row>> participants) {
+List<OverviewAgentQueryFailureDetail>
+overviewPartialFailuresFromParticipants<Row>(
+  Iterable<AgentQueryExecutionParticipant<Row>> participants, {
+  Set<String> failedUserResumoAgentIds = const {},
+}) {
   final out = <OverviewAgentQueryFailureDetail>[];
   for (final participant in participants) {
     final failure = participant.failure;
@@ -15,7 +17,9 @@ List<OverviewAgentQueryFailureDetail> overviewPartialFailuresFromParticipants<
       OverviewAgentQueryFailureDetail(
         agentId: participant.agentId,
         displayName: participant.displayName,
-        source: OverviewAgentQueryFailureSource.paymentResumo,
+        source: failedUserResumoAgentIds.contains(participant.agentId)
+            ? OverviewAgentQueryFailureSource.userResumo
+            : OverviewAgentQueryFailureSource.paymentResumo,
         failure: failure,
       ),
     );

@@ -42,7 +42,7 @@ abstract final class ResumoVendasDiariasPorVendedorSql {
           municipio,
         );
     return '''
-      SELECT TOP ${AgentQueriesBoundedResultMaxRows.sqlReturnRowCap}
+      SELECT TOP ${AgentQueriesBoundedResultMaxRows.resumoVendasDiariasPorVendedor}
         CodEmpresa,
         CodFilial,
         DataVenda,
