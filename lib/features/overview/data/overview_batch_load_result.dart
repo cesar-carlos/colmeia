@@ -33,7 +33,7 @@ final class OverviewBatchLoadResult {
   final int totalElapsedMs;
   final bool isFinal;
 
-  /// Agents whose daily/monthly fact buckets were written during this load.
+  /// Agents whose daily/monthly facts were loaded or saved, so prefetch can skip them.
   final Set<String> factsPersistedAgentIds;
 
   bool get hasTargetFailures =>

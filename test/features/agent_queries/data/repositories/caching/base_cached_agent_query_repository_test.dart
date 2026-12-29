@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_total_diario_vendas_cache_strategy.dart';
+import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_total_diario_vendas_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_cache_invalidate_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
@@ -340,31 +341,44 @@ void main() {
       },
     );
 
-    test('forceRefresh merges bucket rows in plan order', () async {
-      cachingRepo = CachingResumoTotalDiarioVendasRepositoryImpl(
-        delegate: _RangeAwareDelegate(),
-        factsStore: memoryAgentQueryFactsStore(),
-        clock: () => clock,
-        useExecuteBatchForBuckets: false,
-      );
+    test(
+      'forceRefresh merges rows and updates the index once for closed days',
+      () async {
+        final memory = MemoryAppCacheStore();
+        cachingRepo = CachingResumoTotalDiarioVendasRepositoryImpl(
+          delegate: _RangeAwareDelegate(),
+          factsStore: HiveAgentQueryFactsStore(memory),
+          clock: () => clock,
+          useExecuteBatchForBuckets: false,
+        );
 
-      final filter = ResumoTotalDiarioVendasFilter(
-        dataVendaInicio: DateTime(2026, 6),
-        dataVendaFim: DateTime(2026, 6, 3, 23, 59, 59, 999, 999),
-      );
+        final filter = ResumoTotalDiarioVendasFilter(
+          dataVendaInicio: DateTime(2026, 6),
+          dataVendaFim: DateTime(2026, 6, 3, 23, 59, 59, 999, 999),
+        );
 
-      final result = await cachingRepo.load(
-        userId: 'u1',
-        agentId: 'a1',
-        filter: filter,
-        cachePolicy: AgentQueryLoadPolicy.forceRefresh,
-      );
+        final result = await cachingRepo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: filter,
+          cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+        );
 
-      expect(
-        result.getOrNull()?.map((row) => row.qtdVendas).toList(),
-        <int>[1, 2, 3],
-      );
-    });
+        expect(
+          result.getOrNull()?.map((row) => row.qtdVendas).toList(),
+          <int>[1, 2, 3],
+        );
+        expect(memory.reads.single, endsWith('__lru_v1'));
+        expect(
+          memory.writes.where((key) => key.endsWith('__lru_v1')),
+          hasLength(1),
+        );
+        expect(
+          memory.writes.where((key) => key.contains(':dailySales:')),
+          hasLength(2),
+        );
+      },
+    );
 
     test('returns range coalesce failure from delegate', () async {
       cachingRepo = CachingResumoTotalDiarioVendasRepositoryImpl(

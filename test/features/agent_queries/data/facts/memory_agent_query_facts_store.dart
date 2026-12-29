@@ -4,16 +4,22 @@ import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_st
 
 /// In-memory [AppCacheStore] for facts-store unit tests.
 final class MemoryAppCacheStore implements AppCacheStore {
+  final reads = <String>[];
+  final writes = <String>[];
   final Map<String, String> _entries = <String, String>{};
 
   @override
   Future<void> clearAll() async => _entries.clear();
 
   @override
-  Future<String?> getString(String key) async => _entries[key];
+  Future<String?> getString(String key) async {
+    reads.add(key);
+    return _entries[key];
+  }
 
   @override
   Future<void> putString({required String key, required String value}) async {
+    writes.add(key);
     _entries[key] = value;
   }
 

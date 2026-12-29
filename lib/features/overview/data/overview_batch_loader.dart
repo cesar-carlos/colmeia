@@ -6,6 +6,7 @@ import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_
 import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_parcelas_mensal_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_produto_venda_lucratividade_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_total_diario_vendas_use_case.dart';
+import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_prefetch.dart';
 import 'package:colmeia/features/agent_queries/data/orchestration/agent_query_transport_policy.dart';
 import 'package:colmeia/features/agent_queries/data/orchestration/agent_sql_batch_target_wave_runner.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execution_participant.dart';
@@ -194,18 +195,20 @@ class OverviewBatchLoader {
       cachePolicy,
     );
     final factsWarmthChecker = _factsWarmthChecker;
-    final useColdCacheMergedBatch =
+    final shouldProbeFacts =
         loadsCachedSectionsViaUseCases &&
         _usesCachedDailyMonthlySections &&
-        factsWarmthChecker != null &&
-        !await factsWarmthChecker.areDailyMonthlyFactsWarm(
-          sectionRequest: sectionRequest,
-          userId: userId,
-          targets: plan.plannedTargets,
-          dailyFilter: dailyTotalFilter,
-          monthlyFilter: mensalFilter,
-          cachePolicy: cachePolicy,
-        );
+        factsWarmthChecker != null;
+    final prefetchedFacts = shouldProbeFacts
+        ? await factsWarmthChecker.prefetchDailyMonthlyFacts(
+            sectionRequest: sectionRequest,
+            userId: userId,
+            targets: plan.plannedTargets,
+            dailyFilter: dailyTotalFilter,
+            monthlyFilter: mensalFilter,
+            cachePolicy: cachePolicy,
+          )
+        : null;
     final factsPersistedAgentIds = <String>{};
     final omitCachedSectionsFromSqlBatch = _cachedSectionSqlOmissionFor(
       cachePolicy: cachePolicy,
@@ -214,7 +217,7 @@ class OverviewBatchLoader {
       loadsCachedSectionsViaUseCases: loadsCachedSectionsViaUseCases,
       omitCachedSectionsFromSqlBatch: omitCachedSectionsFromSqlBatch,
     );
-    if (useColdCacheMergedBatch) {
+    if (shouldProbeFacts && prefetchedFacts == null) {
       yield* _loadProgressivelySingleBatchPerTarget(
         userId: userId,
         resolution: resolution,
@@ -245,6 +248,7 @@ class OverviewBatchLoader {
         weekdayFilter: weekdayFilter,
         dailyTotalFilter: dailyTotalFilter,
         omitCachedSectionsFromSqlBatch: omitCachedSectionsFromSqlBatch,
+        prefetchedFacts: prefetchedFacts,
         skipCachedSectionUseCases: !useCachedSectionUseCases,
         cancelScope: cancelScope,
         cachePolicy: cachePolicy,
@@ -255,6 +259,7 @@ class OverviewBatchLoader {
     }
 
     yield* _loadPhasedBatchPerTarget(
+      prefetchedFacts: prefetchedFacts,
       userId: userId,
       resolution: resolution,
       plan: plan,
@@ -287,6 +292,7 @@ class OverviewBatchLoader {
     AgentQueriesCancelScope? cancelScope,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
     Set<String>? factsPersistedAgentIds,
+    AgentQueryFactsPrefetch? prefetchedFacts,
   }) async* {
     final started = DateTime.now();
     final targets = plan.plannedTargets.toList();
@@ -324,20 +330,23 @@ class OverviewBatchLoader {
       final sectionResults = await _targetWaveRunner.run(
         targets: targets,
         waveConcurrencyCap: _targetWaveConcurrency,
-        task: (target) => _sectionBatchRunner.loadForTarget(
-          userId: userId,
-          target: target,
-          planBridgeTimeoutMs: plan.bridgeTimeoutMs,
-          batch: sectionBatch,
-          sectionRequest: sectionRequest,
-          mensalFilter: mensalFilter,
-          weekdayFilter: weekdayFilter,
-          dailyTotalFilter: dailyTotalFilter,
-          hubPresenceOnlineAgentIdsSnapshot:
-              resolution.hubPresenceOnlineAgentIdsSnapshot,
-          cancelScope: cancelScope,
-          cachePolicy: cachePolicy,
-          factsPersistedAgentIds: factsPersistedAgentIds,
+        task: (target) => AgentQueryFactsPrefetch.run(
+          prefetchedFacts,
+          () => _sectionBatchRunner.loadForTarget(
+            userId: userId,
+            target: target,
+            planBridgeTimeoutMs: plan.bridgeTimeoutMs,
+            batch: sectionBatch,
+            sectionRequest: sectionRequest,
+            mensalFilter: mensalFilter,
+            weekdayFilter: weekdayFilter,
+            dailyTotalFilter: dailyTotalFilter,
+            hubPresenceOnlineAgentIdsSnapshot:
+                resolution.hubPresenceOnlineAgentIdsSnapshot,
+            cancelScope: cancelScope,
+            cachePolicy: cachePolicy,
+            factsPersistedAgentIds: factsPersistedAgentIds,
+          ),
         ),
       );
       final totalElapsedMs = DateTime.now().difference(started).inMilliseconds;
@@ -430,20 +439,23 @@ class OverviewBatchLoader {
     final sectionResults = await _targetWaveRunner.run(
       targets: sectionTargets,
       waveConcurrencyCap: _targetWaveConcurrency,
-      task: (target) => _sectionBatchRunner.loadForTarget(
-        userId: userId,
-        target: target,
-        planBridgeTimeoutMs: plan.bridgeTimeoutMs,
-        batch: sectionBatch,
-        sectionRequest: sectionRequest,
-        mensalFilter: mensalFilter,
-        weekdayFilter: weekdayFilter,
-        dailyTotalFilter: dailyTotalFilter,
-        hubPresenceOnlineAgentIdsSnapshot:
-            resolution.hubPresenceOnlineAgentIdsSnapshot,
-        cancelScope: cancelScope,
-        cachePolicy: cachePolicy,
-        factsPersistedAgentIds: factsPersistedAgentIds,
+      task: (target) => AgentQueryFactsPrefetch.run(
+        prefetchedFacts,
+        () => _sectionBatchRunner.loadForTarget(
+          userId: userId,
+          target: target,
+          planBridgeTimeoutMs: plan.bridgeTimeoutMs,
+          batch: sectionBatch,
+          sectionRequest: sectionRequest,
+          mensalFilter: mensalFilter,
+          weekdayFilter: weekdayFilter,
+          dailyTotalFilter: dailyTotalFilter,
+          hubPresenceOnlineAgentIdsSnapshot:
+              resolution.hubPresenceOnlineAgentIdsSnapshot,
+          cancelScope: cancelScope,
+          cachePolicy: cachePolicy,
+          factsPersistedAgentIds: factsPersistedAgentIds,
+        ),
       ),
     );
     final combinedResults = sectionRequest.runMainBatch
@@ -526,6 +538,7 @@ class OverviewBatchLoader {
     AgentQueriesCancelScope? cancelScope,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
     Set<String>? factsPersistedAgentIds,
+    AgentQueryFactsPrefetch? prefetchedFacts,
   }) async* {
     final batch = _commandBuilder.buildCommands(
       periodStart: periodStart,
@@ -544,21 +557,24 @@ class OverviewBatchLoader {
     final results = await _targetWaveRunner.run(
       targets: targets,
       waveConcurrencyCap: _targetWaveConcurrency,
-      task: (target) => _loadMergedBatchForTarget(
-        userId: userId,
-        target: target,
-        planBridgeTimeoutMs: plan.bridgeTimeoutMs,
-        batch: batch,
-        sectionRequest: sectionRequest,
-        mensalFilter: mensalFilter,
-        weekdayFilter: weekdayFilter,
-        dailyTotalFilter: dailyTotalFilter,
-        hubPresenceOnlineAgentIdsSnapshot:
-            resolution.hubPresenceOnlineAgentIdsSnapshot,
-        cancelScope: cancelScope,
-        cachePolicy: cachePolicy,
-        skipCachedSectionUseCases: skipCachedSectionUseCases,
-        factsPersistedAgentIds: factsPersistedAgentIds,
+      task: (target) => AgentQueryFactsPrefetch.run(
+        prefetchedFacts,
+        () => _loadMergedBatchForTarget(
+          userId: userId,
+          target: target,
+          planBridgeTimeoutMs: plan.bridgeTimeoutMs,
+          batch: batch,
+          sectionRequest: sectionRequest,
+          mensalFilter: mensalFilter,
+          weekdayFilter: weekdayFilter,
+          dailyTotalFilter: dailyTotalFilter,
+          hubPresenceOnlineAgentIdsSnapshot:
+              resolution.hubPresenceOnlineAgentIdsSnapshot,
+          cancelScope: cancelScope,
+          cachePolicy: cachePolicy,
+          skipCachedSectionUseCases: skipCachedSectionUseCases,
+          factsPersistedAgentIds: factsPersistedAgentIds,
+        ),
       ),
     );
     final totalElapsedMs = DateTime.now().difference(started).inMilliseconds;
@@ -678,6 +694,7 @@ class OverviewBatchLoader {
       target: target,
       mensalFilter: mensalFilter,
       dailyTotalFilter: dailyTotalFilter,
+      indexes: batch.indexes,
       monthlyRows: merged.monthlyRows,
       dailyRows: merged.dailyRows,
       cachePolicy: cachePolicy,

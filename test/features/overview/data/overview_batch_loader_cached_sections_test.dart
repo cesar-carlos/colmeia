@@ -4,11 +4,14 @@ import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_
 import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_parcelas_mensal_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_produto_venda_lucratividade_use_case.dart';
 import 'package:colmeia/features/agent_queries/application/usecases/load_resumo_total_diario_vendas_use_case.dart';
+import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_parcelas_dia_semana_sql.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_parcelas_dia_semana_usuario_sql.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_parcelas_mensal_sql.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_produto_venda_lucratividade_sql.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_total_diario_vendas_sql.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_parcelas_mensal_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_total_diario_vendas_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execution_strategy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
@@ -26,7 +29,10 @@ import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diar
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_row.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_query_target_resolver.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/resumo_parcelas_mensal_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/repositories/resumo_total_diario_vendas_repository.dart';
 import 'package:colmeia/features/client_agents/domain/entities/agent_connection_status.dart';
+import 'package:colmeia/features/overview/data/overview_batch_facts_persister.dart';
 import 'package:colmeia/features/overview/data/overview_batch_loader.dart';
 import 'package:colmeia/features/overview/data/overview_cached_facts_warmth_checker.dart';
 import 'package:colmeia/features/overview/domain/entities/overview_progressive_snapshot.dart';
@@ -37,6 +43,12 @@ import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart';
 
 import '../../agent_queries/data/facts/memory_agent_query_facts_store.dart';
+
+class _MockDailyRepository extends Mock
+    implements ResumoTotalDiarioVendasRepository {}
+
+class _MockMonthlyRepository extends Mock
+    implements ResumoParcelasMensalRepository {}
 
 class _MockFactsStore extends Mock implements AgentQueryFactsStore {}
 
@@ -241,14 +253,17 @@ void main() {
     OverviewSectionRequest sectionRequest = OverviewSectionRequest.full,
     bool mergeSqlBatchesPerTarget = false,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
+    ResumoParcelasMensalFilter? monthlyFilter,
     DashboardFilter filter = const DashboardFilter(),
   }) async {
     final periodStart = DateTime(2026, 4);
     final periodEnd = DateTime(2026, 4, 15);
-    final mensalFilter = ResumoParcelasMensalFilter(
-      dataVendaInicio: DateTime(2025, 4),
-      dataVendaFim: periodEnd,
-    );
+    final mensalFilter =
+        monthlyFilter ??
+        ResumoParcelasMensalFilter(
+          dataVendaInicio: DateTime(2025, 4),
+          dataVendaFim: periodEnd,
+        );
     final dailyFilter = ResumoTotalDiarioVendasFilter(
       dataVendaInicio: periodStart,
       dataVendaFim: periodEnd,
@@ -273,6 +288,112 @@ void main() {
         )
         .last;
     return result.getOrThrow().targetResults.single;
+  }
+
+  for (final merged in [false, true]) {
+    test(
+      'should read each warm period once and avoid rewriting it (merged: $merged)',
+      () async {
+        final memory = MemoryAppCacheStore();
+        final store = HiveAgentQueryFactsStore(memory);
+        DateTime clock() => DateTime(2026, 5);
+        final persister = OverviewBatchFactsPersister(
+          factsStore: store,
+          clock: clock,
+        );
+        final monthlyFilter = ResumoParcelasMensalFilter(
+          dataVendaInicio: DateTime(2026, 3),
+          dataVendaFim: DateTime(2026, 3, 31),
+        );
+        await persister.persistRows(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          monthly: (
+            filter: monthlyFilter,
+            rows: const [
+              ResumoParcelasMensalRow(
+                codEmpresa: 1,
+                codFilial: 1,
+                ano: 2026,
+                mes: 3,
+                anoMes: '2026/03',
+                qtdVendas: 5,
+                valorParcela: 80,
+              ),
+            ],
+          ),
+        );
+        await persister.persistRows(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          daily: (
+            filter: ResumoTotalDiarioVendasFilter(
+              dataVendaInicio: DateTime(2026, 4),
+              dataVendaFim: DateTime(2026, 4, 15),
+            ),
+            rows: [
+              for (var day = 1; day <= 15; day++)
+                ResumoTotalDiarioVendasRow(
+                  codEmpresa: 1,
+                  codFilial: 1,
+                  dataVenda: DateTime(2026, 4, day),
+                  qtdVendas: day,
+                  valorTotalDiarioVenda: 50,
+                ),
+            ],
+          ),
+        );
+        final loader = OverviewBatchLoader(
+          targetResolver: targetResolver,
+          planBuilder: const AgentQueryPlanBuilder(),
+          agentQueriesRepository: agentQueriesRepository,
+          factsPersister: persister,
+          factsWarmthChecker: OverviewCachedFactsWarmthChecker(
+            factsStore: store,
+            clock: clock,
+          ),
+          loadDaily: LoadResumoTotalDiarioVendasUseCase(
+            CachingResumoTotalDiarioVendasRepositoryImpl(
+              delegate: _MockDailyRepository(),
+              factsStore: store,
+              clock: clock,
+            ),
+          ),
+          loadMonthly: LoadResumoParcelasMensalUseCase(
+            CachingResumoParcelasMensalRepositoryImpl(
+              delegate: _MockMonthlyRepository(),
+              factsStore: store,
+              clock: clock,
+            ),
+          ),
+        );
+
+        for (var attempt = 0; attempt < 2; attempt++) {
+          memory.reads.clear();
+          memory.writes.clear();
+          final result = await runDefaultLoad(
+            loader: loader,
+            monthlyFilter: monthlyFilter,
+            sectionRequest: const OverviewSectionRequest(
+              runMainBatch: false,
+              sectionBatchSections: {
+                OverviewProgressiveSection.dailySales,
+                OverviewProgressiveSection.monthlyParcels,
+              },
+            ),
+            mergeSqlBatchesPerTarget: merged,
+          );
+          expect(result.hasAnyFailure, isFalse);
+          expect(result.monthlyRows.single.qtdVendas, 5);
+          expect(result.dailyRows.last.qtdVendas, 15);
+          final reads = memory.reads.where((key) => !key.endsWith('__lru_v1'));
+          expect(reads.toSet(), hasLength(16));
+          expect(reads.length, 16);
+          expect(memory.writes, isEmpty);
+        }
+        verifyZeroInteractions(agentQueriesRepository);
+      },
+    );
   }
 
   test(

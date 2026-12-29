@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/cache/app_kv_cache_key_prefixes.dart';
@@ -24,8 +25,18 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   final int _maxEntriesPerUser;
   Future<void> _mutationTail = Future<void>.value();
 
+  int _revision = 0;
+  int _pendingMutations = 0;
+
+  @override
+  int? get readRevision => _pendingMutations == 0 ? _revision : null;
+
   Future<void> _mutate(Future<void> Function() operation) {
-    final result = _mutationTail.then((_) => operation());
+    _pendingMutations++;
+    final result = _mutationTail.then((_) => operation()).whenComplete(() {
+      _pendingMutations--;
+      _revision++;
+    });
     // A failed operation reaches its caller without blocking later mutations.
     _mutationTail = result.then<void>(
       (_) {},
@@ -122,29 +133,41 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     required String storageKey,
     required List<int> payload,
     required int schemaVersion,
-  }) => _mutate(
-    () => _writePayload(
-      storageKey: storageKey,
-      payload: payload,
-      schemaVersion: schemaVersion,
-    ),
-  );
+  }) => writePayloads([
+    (storageKey: storageKey, payload: payload, schemaVersion: schemaVersion),
+  ]);
 
-  Future<void> _writePayload({
-    required String storageKey,
-    required List<int> payload,
-    required int schemaVersion,
-  }) async {
-    final envelope = AgentQueryFactsEnvelope(
-      schemaVersion: schemaVersion,
-      payloadBase64: AgentQueryFactsEnvelope.encodePayloadBase64(payload),
-    );
-    await _cacheStore.putString(
-      key: storageKey,
-      value: jsonEncode(envelope.toJson()),
-    );
-    AgentQueryFactsStoreMetrics.instance.writes++;
-    await _recordWriteAndEvictIfNeeded(storageKey);
+  @override
+  Future<void> writePayloads(List<AgentQueryFactWrite> writes) {
+    if (writes.isEmpty) return Future<void>.value();
+    final pending = List<AgentQueryFactWrite>.of(writes, growable: false);
+    return _mutate(() async {
+      final writtenByUser = <String, List<String>>{};
+      try {
+        for (final write in pending) {
+          final envelope = AgentQueryFactsEnvelope(
+            schemaVersion: write.schemaVersion,
+            payloadBase64: AgentQueryFactsEnvelope.encodePayloadBase64(
+              write.payload,
+            ),
+          );
+          await _cacheStore.putString(
+            key: write.storageKey,
+            value: jsonEncode(envelope.toJson()),
+          );
+          AgentQueryFactsStoreMetrics.instance.writes++;
+          final userId = _userIdFromStorageKey(write.storageKey);
+          if (userId != null) {
+            (writtenByUser[userId] ??= <String>[]).add(write.storageKey);
+          }
+        }
+      } finally {
+        // Even a failed batch must account for successfully stored payloads.
+        for (final entry in writtenByUser.entries) {
+          await _recordWritesAndEvict(entry.key, entry.value);
+        }
+      }
+    });
   }
 
   @override
@@ -191,25 +214,22 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     await _removeFromLruIndex(userId: userId, matches: matches);
   });
 
-  Future<void> _recordWriteAndEvictIfNeeded(String storageKey) async {
-    final userId = _userIdFromStorageKey(storageKey);
-    if (userId == null) {
-      return;
+  Future<void> _recordWritesAndEvict(String userId, List<String> writes) async {
+    final orderedKeys = <String>{...await _readLruIndex(userId)};
+    for (final key in writes) {
+      orderedKeys
+        ..remove(key)
+        ..add(key);
     }
-    final lruIndexKey = _lruIndexKey(userId);
-    final orderedKeys = await _readLruIndex(userId)
-      ..remove(storageKey)
-      ..add(storageKey);
 
-    while (orderedKeys.length > _maxEntriesPerUser) {
-      final evictedKey = orderedKeys.removeAt(0);
-      await _cacheStore.removeString(evictedKey);
+    final excess = math.max(0, orderedKeys.length - _maxEntriesPerUser);
+    for (final key in orderedKeys.take(excess)) {
+      await _cacheStore.removeString(key);
       AgentQueryFactsStoreMetrics.instance.evictions++;
     }
-
     await _cacheStore.putString(
-      key: lruIndexKey,
-      value: jsonEncode(orderedKeys),
+      key: _lruIndexKey(userId),
+      value: jsonEncode(orderedKeys.skip(excess).toList(growable: false)),
     );
   }
 

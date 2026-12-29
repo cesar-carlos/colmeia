@@ -214,6 +214,103 @@ void main() {
     },
   );
 
+  for (final hotBatch in [false, true]) {
+    test(
+      'should retain the most recently used entry when full (batch: $hotBatch)',
+      () async {
+        final delegate = _SequenceAgentQueriesRepository()
+          ..enqueue(_successResult(rowCount: 1))
+          ..enqueue(_successResult(rowCount: 2))
+          ..enqueue(_successResult(rowCount: 3))
+          ..enqueueBatch(_successBatchResult())
+          ..enqueueBatch(_successBatchResult());
+        final caching = CachingAgentQueriesRepository(
+          delegate: delegate,
+          maxCacheSize: 2,
+        );
+        const batch = AgentSqlExecuteBatchRequest(
+          agentId: 'agent-1',
+          commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT 1')],
+        );
+        Future<void> access({required bool isBatch}) async {
+          if (isBatch) {
+            await caching.executeSqlBatch(batch);
+          } else {
+            await caching.executeSql(baseRequest);
+          }
+        }
+
+        await access(isBatch: hotBatch);
+        await access(isBatch: !hotBatch);
+        await access(isBatch: hotBatch);
+        await caching.executeSql(_request('SELECT 2'));
+        await access(isBatch: hotBatch);
+        check(delegate.callCount).equals(2);
+        check(delegate.batchCallCount).equals(1);
+        check(caching.cacheSize).equals(2);
+        await access(isBatch: !hotBatch);
+        check(delegate.callCount).equals(hotBatch ? 3 : 2);
+        check(delegate.batchCallCount).equals(hotBatch ? 1 : 2);
+      },
+    );
+  }
+
+  test(
+    'should expire hot results from the write time and preserve catalog TTL',
+    () async {
+      var time = DateTime.utc(2026);
+      final delegate = _SequenceAgentQueriesRepository()
+        ..enqueue(_successResult(rowCount: 1))
+        ..enqueue(_successResult(rowCount: 2))
+        ..enqueue(const Failure(NetworkFailure(message: 'offline')));
+      final caching = CachingAgentQueriesRepository(
+        delegate: delegate,
+        clock: () => time,
+      );
+      final catalog = _request('SELECT * FROM filial');
+      await caching.executeSql(baseRequest);
+      await caching.executeSql(catalog);
+      time = time.add(const Duration(seconds: 4));
+      await caching.executeSql(baseRequest);
+      time = time.add(const Duration(seconds: 2));
+      check((await caching.executeSql(baseRequest)).isError()).isTrue();
+      check(caching.cacheSize).equals(1);
+      check((await caching.executeSql(catalog)).getOrThrow().rowCount)
+          .equals(2);
+      check(delegate.callCount).equals(3);
+    },
+  );
+
+  test(
+    'should keep a single LRU entry for concurrent misses on the same key',
+    () async {
+      final barrier = Completer<void>();
+      final delegate = _SequenceAgentQueriesRepository()
+        ..barrier = barrier.future
+        ..enqueue(_successResult(rowCount: 1))
+        ..enqueue(_successResult(rowCount: 2))
+        ..enqueue(_successResult(rowCount: 3))
+        ..enqueue(_successResult(rowCount: 4));
+      final caching = CachingAgentQueriesRepository(
+        delegate: delegate,
+        maxCacheSize: 1,
+      );
+      final pending = [
+        caching.executeSql(baseRequest),
+        caching.executeSql(baseRequest),
+      ];
+      barrier.complete();
+      await Future.wait(pending);
+      await caching.executeSql(_request('SELECT 2'));
+      await caching.executeSql(_request('SELECT 3'));
+      check(caching.cacheSize).equals(1);
+      check(
+        (await caching.executeSql(_request('SELECT 3'))).getOrThrow().rowCount,
+      ).equals(4);
+      check(delegate.callCount).equals(4);
+    },
+  );
+
   test('should cache identical successful batch requests inside ttl', () async {
     final delegate = _SequenceAgentQueriesRepository();
     final caching = CachingAgentQueriesRepository(delegate: delegate);

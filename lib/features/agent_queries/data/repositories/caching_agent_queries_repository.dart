@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
@@ -37,7 +39,8 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     this._cacheTtl = defaultCacheTtl,
     this._catalogCacheTtl = defaultCatalogCacheTtl,
     this._maxCacheSize = 500,
-  });
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   static const Duration defaultCatalogCacheTtl = Duration(seconds: 30);
   static const Duration defaultCacheTtl = Duration(seconds: 5);
@@ -47,9 +50,9 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
   final Duration? _catalogCacheTtl;
   final int _maxCacheSize;
 
-  final Map<String, _SqlCacheEntry> _sqlCache = <String, _SqlCacheEntry>{};
-  final Map<String, _BatchCacheEntry> _batchCache =
-      <String, _BatchCacheEntry>{};
+  final DateTime Function() _clock;
+  final _entries = <(Type, String), _CacheEntry<Object>>{};
+  final _recency = LinkedList<_CacheEntry<Object>>();
 
   int _generation = 0;
   int _cacheHits = 0;
@@ -70,7 +73,7 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
   int get batchCacheMisses => _batchCacheMisses;
 
   /// Visible for testing and observability.
-  int get cacheSize => _sqlCache.length + _batchCache.length;
+  int get cacheSize => _entries.length;
 
   @override
   Future<AppResult<AgentSqlExecutionResult>> executeSql(
@@ -81,13 +84,17 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
       return const Failure(OperationCancelledFailure());
     }
     final generation = _generation;
-    final key = AgentQueriesRequestKey.build(request);
-    final now = DateTime.now();
-    final ttl = _effectiveTtlForSql(request.trimmedSql);
-
-    if (!request.skipTransportCache) {
-      final entry = _sqlCache[key];
-      if (entry != null && now.difference(entry.cachedAt) <= ttl) {
+    final key = request.skipTransportCache || _maxCacheSize <= 0
+        ? null
+        : AgentQueriesRequestKey.build(request);
+    if (key != null) {
+      final now = _clock();
+      final entry = _lookup<AgentSqlExecutionResult>(
+        key,
+        now,
+        _effectiveTtlForSql(request.trimmedSql),
+      );
+      if (entry != null) {
         _cacheHits++;
         cancelScope?.diagnostics?.cacheHit = true;
         cancelScope?.diagnostics?.mark('first_rows');
@@ -116,20 +123,13 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
       return const Failure(OperationCancelledFailure());
     }
 
-    if (generation == _generation &&
-        result.isSuccess() &&
-        !request.skipTransportCache) {
+    if (generation == _generation && result.isSuccess() && key != null) {
       final execution = result.getOrThrow();
       // Empty success payloads are often transport/agent flakiness on SQL
       // Anywhere streaming (not a durable "no data" answer). Caching them
       // poisons refreshes and sibling screens that share the same request key.
       if (execution.rows.isNotEmpty) {
-        _sqlCache[key] = _SqlCacheEntry(
-          result: result,
-          cachedAt: DateTime.now(),
-        );
-
-        _evictOldestIfOverBudget();
+        _store(key, result);
       }
     }
 
@@ -145,12 +145,13 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
       return const Failure(OperationCancelledFailure());
     }
     final generation = _generation;
-    final key = AgentQueriesRequestKey.buildBatch(request);
-    final now = DateTime.now();
-
-    if (!request.skipTransportCache) {
-      final entry = _batchCache[key];
-      if (entry != null && now.difference(entry.cachedAt) <= _cacheTtl) {
+    final key = request.skipTransportCache || _maxCacheSize <= 0
+        ? null
+        : AgentQueriesRequestKey.buildBatch(request);
+    if (key != null) {
+      final now = _clock();
+      final entry = _lookup<AgentSqlBatchExecutionResult>(key, now, _cacheTtl);
+      if (entry != null) {
         _batchCacheHits++;
         cancelScope?.diagnostics?.cacheHit = true;
         cancelScope?.diagnostics?.mark('first_rows');
@@ -181,58 +182,48 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
 
     final batch = result.getOrNull();
     if (generation == _generation &&
-        !request.skipTransportCache &&
+        key != null &&
         batch != null &&
         AgentSqlResultCompleteness.canCacheBatch(
           batch,
           commandCount: request.commands.length,
           maxRows: request.options?.maxRows,
         )) {
-      _batchCache[key] = _BatchCacheEntry(
-        result: result,
-        cachedAt: DateTime.now(),
-      );
-
-      _evictOldestIfOverBudget();
+      _store(key, result);
     }
 
     return result;
   }
 
-  void _evictOldestIfOverBudget() {
-    while (_sqlCache.length + _batchCache.length > _maxCacheSize) {
-      if (_sqlCache.isEmpty && _batchCache.isEmpty) {
-        break;
-      }
+  // Both request types share one access order. Relinking on a hit does not
+  // change cachedAt, so frequent reads cannot extend a result's lifetime.
+  _CacheEntry<T>? _lookup<T extends Object>(
+    String key,
+    DateTime now,
+    Duration ttl,
+  ) {
+    final id = (T, key);
+    final entry = _entries[id];
+    if (entry is! _CacheEntry<T>) return null;
+    entry.unlink();
+    if (now.difference(entry.cachedAt) > ttl) {
+      _entries.remove(id);
+      return null;
+    }
+    _recency.add(entry);
+    return entry;
+  }
 
-      String? keyToRemove;
-      var removeBatch = false;
-      DateTime? oldestAt;
-
-      for (final e in _sqlCache.entries) {
-        if (oldestAt == null || e.value.cachedAt.isBefore(oldestAt)) {
-          oldestAt = e.value.cachedAt;
-          keyToRemove = e.key;
-          removeBatch = false;
-        }
-      }
-      for (final e in _batchCache.entries) {
-        if (oldestAt == null || e.value.cachedAt.isBefore(oldestAt)) {
-          oldestAt = e.value.cachedAt;
-          keyToRemove = e.key;
-          removeBatch = true;
-        }
-      }
-
-      if (keyToRemove == null) {
-        break;
-      }
-      if (removeBatch) {
-        _batchCache.remove(keyToRemove);
-      } else {
-        _sqlCache.remove(keyToRemove);
-      }
-
+  void _store<T extends Object>(String key, AppResult<T> result) {
+    final id = (T, key);
+    // Concurrent misses for the same request can finish out of order.
+    _entries[id]?.unlink();
+    final entry = _CacheEntry<T>(id, result, _clock());
+    _entries[id] = entry;
+    _recency.add(entry);
+    if (_entries.length > _maxCacheSize) {
+      final oldest = _recency.first..unlink();
+      _entries.remove(oldest.id);
       AppLogger.debug(
         'Evicted oldest cache entry (LRU)',
         context: <String, Object?>{
@@ -261,8 +252,8 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
   /// Clears all cached entries. Useful for testing or explicit cache busting.
   void clear() {
     _generation += 1;
-    _sqlCache.clear();
-    _batchCache.clear();
+    _entries.clear();
+    _recency.clear();
     _cacheHits = 0;
     _cacheMisses = 0;
     _batchCacheHits = 0;
@@ -270,22 +261,11 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
   }
 }
 
-class _SqlCacheEntry {
-  _SqlCacheEntry({
-    required this.result,
-    required this.cachedAt,
-  });
+final class _CacheEntry<T extends Object>
+    extends LinkedListEntry<_CacheEntry<Object>> {
+  _CacheEntry(this.id, this.result, this.cachedAt);
 
-  final AppResult<AgentSqlExecutionResult> result;
-  final DateTime cachedAt;
-}
-
-class _BatchCacheEntry {
-  _BatchCacheEntry({
-    required this.result,
-    required this.cachedAt,
-  });
-
-  final AppResult<AgentSqlBatchExecutionResult> result;
+  final (Type, String) id;
+  final AppResult<T> result;
   final DateTime cachedAt;
 }

@@ -6,6 +6,7 @@ import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_batch_item_rows_mapper.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_read_only_batch_options.dart';
+import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_prefetch.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_sql_repository_execution.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/agent_query_facts_bucket_batch_support.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_bucket_plan.dart';
@@ -141,13 +142,11 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     } else if (_strategy.supportsRangeCoalesce) {
       prefetchedNetworkResults =
           await _loadNetworkBucketsPreferringContiguousCoalesce(
-            cacheGeneration: cacheGeneration,
             userId: userId,
             agentId: agentId,
             rangeFilter: filter,
             needNetworkBucketIds: needNetworkBucketIds,
             cachePolicy: cachePolicy,
-            closedBucketIds: closedBucketIds,
             clientToken: clientToken,
             bridgeTimeoutMs: bridgeTimeoutMs,
             hubPresenceOnlineAgentIdsSnapshot:
@@ -158,13 +157,11 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
           );
     } else {
       prefetchedNetworkResults = await _loadNetworkBucketsViaExecuteBatch(
-        cacheGeneration: cacheGeneration,
         userId: userId,
         agentId: agentId,
         rangeFilter: filter,
         networkBucketIds: needNetworkBucketIds,
         cachePolicy: cachePolicy,
-        closedBucketIds: closedBucketIds,
         clientToken: clientToken,
         bridgeTimeoutMs: bridgeTimeoutMs,
         hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
@@ -177,17 +174,17 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       return const Failure(OperationCancelledFailure());
     }
 
+    final writes = <AgentQueryFactWrite>[];
     final bucketResults = await _loadBucketsInWaves(
       bucketIds: plan.allBucketIdsInRange,
       loadBucket: (bucketId) => _loadBucket(
-        cacheGeneration: cacheGeneration,
         userId: userId,
         agentId: agentId,
         rangeFilter: filter,
         bucketId: bucketId,
         cachePolicy: cachePolicy,
-        closedBucketIds: closedBucketIds,
-        forceNetwork: needNetworkBucketIds.contains(bucketId),
+        writes: writes,
+        isClosed: closedBucketIds.contains(bucketId),
         prefetchedPayload:
             prefetchedPayloads[_strategy.storageKey(
               userId: userId,
@@ -206,6 +203,13 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
 
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
+    }
+
+    if (writes.isNotEmpty && _canPersist(cacheGeneration, cancelScope)) {
+      await _factsStore.writePayloads(writes);
+      if (cancelScope?.isCancelled ?? false) {
+        return const Failure(OperationCancelledFailure());
+      }
     }
 
     final rows = <Row>[];
@@ -250,13 +254,11 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
   /// so sparse holes do not re-download days already in cache.
   Future<Map<String, AppResult<List<Row>>>>
   _loadNetworkBucketsPreferringContiguousCoalesce({
-    required int cacheGeneration,
     required String userId,
     required String agentId,
     required Filter rangeFilter,
     required List<String> needNetworkBucketIds,
     required AgentQueryLoadPolicy cachePolicy,
-    required Set<String> closedBucketIds,
     String? clientToken,
     int? bridgeTimeoutMs,
     Set<String>? hubPresenceOnlineAgentIdsSnapshot,
@@ -269,13 +271,11 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       if (run.length >= 2) {
         results.addAll(
           await _loadNetworkBucketsViaRangeCoalesce(
-            cacheGeneration: cacheGeneration,
             userId: userId,
             agentId: agentId,
             rangeFilter: rangeFilter,
             needNetworkBucketIds: run,
             cachePolicy: cachePolicy,
-            closedBucketIds: closedBucketIds,
             clientToken: clientToken,
             bridgeTimeoutMs: bridgeTimeoutMs,
             hubPresenceOnlineAgentIdsSnapshot:
@@ -292,13 +292,11 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     if (singles.isNotEmpty) {
       results.addAll(
         await _loadNetworkBucketsViaExecuteBatch(
-          cacheGeneration: cacheGeneration,
           userId: userId,
           agentId: agentId,
           rangeFilter: rangeFilter,
           networkBucketIds: singles,
           cachePolicy: cachePolicy,
-          closedBucketIds: closedBucketIds,
           clientToken: clientToken,
           bridgeTimeoutMs: bridgeTimeoutMs,
           hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
@@ -360,13 +358,11 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
 
   Future<Map<String, AppResult<List<Row>>>>
   _loadNetworkBucketsViaRangeCoalesce({
-    required int cacheGeneration,
     required String userId,
     required String agentId,
     required Filter rangeFilter,
     required List<String> needNetworkBucketIds,
     required AgentQueryLoadPolicy cachePolicy,
-    required Set<String> closedBucketIds,
     String? clientToken,
     int? bridgeTimeoutMs,
     Set<String>? hubPresenceOnlineAgentIdsSnapshot,
@@ -406,7 +402,6 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     }
 
     final results = <String, AppResult<List<Row>>>{};
-    final writes = <Future<void>>[];
     for (final bucketId in needNetworkBucketIds) {
       final bucketRows = _strategy.selectRowsForBucket(
         rows: rows,
@@ -414,35 +409,6 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         rangeFilter: rangeFilter,
       );
       results[bucketId] = Success<List<Row>, AppFailure>(bucketRows);
-
-      if (bucketRows.isEmpty) {
-        // Match overview: do not persist empty closed buckets (flaky empty
-        // success must not poison the facts store).
-        continue;
-      }
-
-      if (_canPersist(cacheGeneration, cancelScope) &&
-          closedBucketIds.contains(bucketId) &&
-          ConsolidationCatalog.mayPersist(
-            factKind: _strategy.factKind,
-            writer: _strategy.queryKey,
-          )) {
-        writes.add(
-          _factsStore.writePayload(
-            storageKey: _strategy.storageKey(
-              userId: userId,
-              agentId: agentId,
-              bucketId: bucketId,
-              rangeFilter: rangeFilter,
-            ),
-            payload: _strategy.encodePayload(bucketRows),
-            schemaVersion: _strategy.schemaVersion,
-          ),
-        );
-      }
-    }
-    if (writes.isNotEmpty) {
-      await Future.wait(writes);
     }
     return results;
   }
@@ -553,9 +519,10 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     if (storageKeys.isEmpty) {
       return const <String, List<int>>{};
     }
-    return _factsStore.readPayloadsForKeys(
+    return AgentQueryFactsPrefetch.readPayloads(
+      store: _factsStore,
       storageKeys: storageKeys,
-      expectedSchemaVersion: _strategy.schemaVersion,
+      schemaVersion: _strategy.schemaVersion,
     );
   }
 
@@ -566,13 +533,11 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
   }
 
   Future<Map<String, AppResult<List<Row>>>> _loadNetworkBucketsViaExecuteBatch({
-    required int cacheGeneration,
     required String userId,
     required String agentId,
     required Filter rangeFilter,
     required List<String> networkBucketIds,
     required AgentQueryLoadPolicy cachePolicy,
-    required Set<String> closedBucketIds,
     String? clientToken,
     int? bridgeTimeoutMs,
     Set<String>? hubPresenceOnlineAgentIdsSnapshot,
@@ -671,7 +636,6 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         for (final item in execution.items) item.index: item,
       };
 
-      final writes = <Future<void>>[];
       for (var i = 0; i < chunkBucketIds.length; i++) {
         final bucketId = bucketIdsByExecutionIndex[i]!;
         final mapped = AgentSqlBatchItemRowsMapper.mapRowsForIndex<Row>(
@@ -686,36 +650,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
           continue;
         }
 
-        final rows = mapped.rows;
-        final bucketResult = Success<List<Row>, AppFailure>(rows);
-        results[bucketId] = bucketResult;
-
-        if (rows.isEmpty) {
-          continue;
-        }
-
-        if (_canPersist(cacheGeneration, cancelScope) &&
-            closedBucketIds.contains(bucketId) &&
-            ConsolidationCatalog.mayPersist(
-              factKind: _strategy.factKind,
-              writer: _strategy.queryKey,
-            )) {
-          writes.add(
-            _factsStore.writePayload(
-              storageKey: _strategy.storageKey(
-                userId: userId,
-                agentId: agentId,
-                bucketId: bucketId,
-                rangeFilter: rangeFilter,
-              ),
-              payload: _strategy.encodePayload(rows),
-              schemaVersion: _strategy.schemaVersion,
-            ),
-          );
-        }
-      }
-      if (writes.isNotEmpty) {
-        await Future.wait(writes);
+        results[bucketId] = Success<List<Row>, AppFailure>(mapped.rows);
       }
     }
 
@@ -723,14 +658,13 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
   }
 
   Future<AppResult<List<Row>>> _loadBucket({
-    required int cacheGeneration,
     required String userId,
     required String agentId,
     required Filter rangeFilter,
     required String bucketId,
     required AgentQueryLoadPolicy cachePolicy,
-    required Set<String> closedBucketIds,
-    bool forceNetwork = false,
+    required List<AgentQueryFactWrite> writes,
+    required bool isClosed,
     List<int>? prefetchedPayload,
     AppResult<List<Row>>? prefetchedNetworkResult,
     String? clientToken,
@@ -742,7 +676,6 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
-    final isClosed = closedBucketIds.contains(bucketId);
     final storageKey = _strategy.storageKey(
       userId: userId,
       agentId: agentId,
@@ -750,67 +683,57 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       rangeFilter: rangeFilter,
     );
 
-    if (!forceNetwork && cachePolicy != AgentQueryLoadPolicy.forceRefresh) {
-      final cached =
-          prefetchedPayload ??
-          await _factsStore.readPayload(
-            storageKey: storageKey,
-            expectedSchemaVersion: _strategy.schemaVersion,
-          );
-      if (cached != null) {
-        final decoded = _tryDecodePayload(cached, storageKey: storageKey);
-        if (decoded != null) {
-          return Success<List<Row>, AppFailure>(decoded);
-        }
-        await _factsStore.removeKey(storageKey);
+    // Only closed, reusable buckets were included in the initial read.
+    if (prefetchedPayload != null) {
+      final decoded = _tryDecodePayload(
+        prefetchedPayload,
+        storageKey: storageKey,
+      );
+      if (decoded != null) {
+        return Success<List<Row>, AppFailure>(decoded);
       }
+      await _factsStore.removeKey(storageKey);
     }
 
-    if (prefetchedNetworkResult != null) {
-      return prefetchedNetworkResult;
+    var result = prefetchedNetworkResult;
+    if (result == null) {
+      final bucketFilter = _strategy.filterForBucket(
+        rangeFilter: rangeFilter,
+        bucketId: bucketId,
+      );
+      final networkPolicy = cachePolicy == AgentQueryLoadPolicy.defaultLoad
+          ? AgentQueryLoadPolicy.forceRefresh
+          : cachePolicy;
+      result = cancelScope?.isCancelled ?? false
+          ? Failure<List<Row>, AppFailure>(const OperationCancelledFailure())
+          : await _delegateLoad(
+              userId: userId,
+              agentId: agentId,
+              filter: bucketFilter,
+              clientToken: clientToken,
+              bridgeTimeoutMs: bridgeTimeoutMs,
+              hubPresenceOnlineAgentIdsSnapshot:
+                  hubPresenceOnlineAgentIdsSnapshot,
+              hubConnectedFromApprovedCatalogRow:
+                  hubConnectedFromApprovedCatalogRow,
+              cancelScope: cancelScope,
+              cachePolicy: networkPolicy,
+            );
     }
-
-    final bucketFilter = _strategy.filterForBucket(
-      rangeFilter: rangeFilter,
-      bucketId: bucketId,
-    );
-    final networkPolicy = cachePolicy == AgentQueryLoadPolicy.defaultLoad
-        ? AgentQueryLoadPolicy.forceRefresh
-        : cachePolicy;
-    final result = cancelScope?.isCancelled ?? false
-        ? Failure<List<Row>, AppFailure>(const OperationCancelledFailure())
-        : await _delegateLoad(
-            userId: userId,
-            agentId: agentId,
-            filter: bucketFilter,
-            clientToken: clientToken,
-            bridgeTimeoutMs: bridgeTimeoutMs,
-            hubPresenceOnlineAgentIdsSnapshot:
-                hubPresenceOnlineAgentIdsSnapshot,
-            hubConnectedFromApprovedCatalogRow:
-                hubConnectedFromApprovedCatalogRow,
-            cancelScope: cancelScope,
-            cachePolicy: networkPolicy,
-          );
-
     final rows = result.getOrNull();
-    if (rows == null) {
-      return Failure<List<Row>, AppFailure>(result.exceptionOrNull()!);
-    }
-
-    if (_canPersist(cacheGeneration, cancelScope) &&
+    if (isClosed &&
+        rows != null &&
         rows.isNotEmpty &&
-        isClosed &&
         ConsolidationCatalog.mayPersist(
           factKind: _strategy.factKind,
           writer: _strategy.queryKey,
         )) {
-      await _factsStore.writePayload(
+      writes.add((
         storageKey: storageKey,
         payload: _strategy.encodePayload(rows),
         schemaVersion: _strategy.schemaVersion,
-      );
+      ));
     }
-    return Success<List<Row>, AppFailure>(rows);
+    return result;
   }
 }

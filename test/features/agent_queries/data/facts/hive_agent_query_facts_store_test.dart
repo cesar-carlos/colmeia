@@ -11,6 +11,75 @@ import 'memory_agent_query_facts_store.dart';
 
 void main() {
   group('HiveAgentQueryFactsStore', () {
+    test('should update each user index once and retain the latest writes in a batch', () async {
+      final memory = MemoryAppCacheStore();
+      final store = HiveAgentQueryFactsStore(memory, maxEntriesPerUser: 2);
+      final first = AgentQueryFactsKeyPrefix.forUser('first');
+      final other = AgentQueryFactsKeyPrefix.forUser('other');
+      final day = '${first}a:dailySales:1';
+      final month = '${first}b:monthlyParcels:1';
+      final secondDay = '${first}a:dailySales:2';
+      final otherDay = '${other}a:dailySales:1';
+
+      await store.writePayloads([
+        (storageKey: day, payload: [1], schemaVersion: 2),
+        (storageKey: month, payload: [2], schemaVersion: 3),
+        (storageKey: otherDay, payload: [3], schemaVersion: 2),
+        (storageKey: day, payload: [4], schemaVersion: 2),
+        (storageKey: secondDay, payload: [5], schemaVersion: 2),
+      ]);
+
+      expect(memory.reads, ['${first}__lru_v1', '${other}__lru_v1']);
+      expect(
+        memory.writes.where((key) => key.endsWith('__lru_v1')),
+        memory.reads,
+      );
+      expect(jsonDecode((await memory.getString('${first}__lru_v1'))!), [
+        day,
+        secondDay,
+      ]);
+      expect(jsonDecode((await memory.getString('${other}__lru_v1'))!), [
+        otherDay,
+      ]);
+      expect(
+        await store.readPayload(storageKey: day, expectedSchemaVersion: 2),
+        [4],
+      );
+      expect(await store.readPayload(storageKey: month), isNull);
+      expect(await store.readPayload(storageKey: otherDay), [3]);
+    });
+
+    test('should index completed writes if a later payload fails and allow queued invalidation', () async {
+      final memory = _TrackedCacheStore()..failAtWrite = 2;
+      final store = HiveAgentQueryFactsStore(memory);
+      final prefix = AgentQueryFactsKeyPrefix.forUser('user');
+      final first = '${prefix}a:dailySales:1';
+      final second = '${prefix}a:dailySales:2';
+
+      await expectLater(
+        store.writePayloads([
+          (storageKey: first, payload: [1], schemaVersion: 2),
+          (storageKey: second, payload: [2], schemaVersion: 2),
+        ]),
+        throwsStateError,
+      );
+
+      expect(jsonDecode((await memory.getString('${prefix}__lru_v1'))!), [
+        first,
+      ]);
+      expect(await store.readPayload(storageKey: second), isNull);
+      await Future.wait([
+        store.writePayloads([
+          (storageKey: first, payload: [3], schemaVersion: 2),
+          (storageKey: second, payload: [4], schemaVersion: 2),
+        ]),
+        store.removeMatching(prefix),
+      ]);
+      expect(await memory.getString('${prefix}__lru_v1'), isNull);
+      expect(await store.readPayload(storageKey: first), isNull);
+      expect(await store.readPayload(storageKey: second), isNull);
+    });
+
     test('should enforce per-user capacity during concurrent writes', () async {
       final memory = MemoryAppCacheStore();
       final store = HiveAgentQueryFactsStore(memory, maxEntriesPerUser: 2);
@@ -94,7 +163,7 @@ void main() {
     );
 
     test('should continue queued writes after a storage failure', () async {
-      final memory = _TrackedCacheStore()..failNextWrite = true;
+      final memory = _TrackedCacheStore()..failAtWrite = 1;
       final store = HiveAgentQueryFactsStore(memory);
       final prefix = AgentQueryFactsKeyPrefix.forUser('failure');
       final failed = expectLater(
@@ -335,7 +404,7 @@ class _TrackedCacheStore implements AppCacheStore {
   final _delegate = MemoryAppCacheStore();
   int reads = 0;
   int writes = 0;
-  bool failNextWrite = false;
+  int? failAtWrite;
   void Function(String)? afterRead;
   @override
   Future<String?> getString(String key) async {
@@ -348,8 +417,7 @@ class _TrackedCacheStore implements AppCacheStore {
   @override
   Future<void> putString({required String key, required String value}) async {
     writes++;
-    if (failNextWrite) {
-      failNextWrite = false;
+    if (writes == failAtWrite) {
       throw StateError('storage unavailable');
     }
     await _delegate.putString(key: key, value: value);

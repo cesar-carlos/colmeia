@@ -1,5 +1,6 @@
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_parcelas_mensal_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_total_diario_vendas_cache_strategy.dart';
+import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_prefetch.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target.dart';
@@ -24,7 +25,7 @@ final class OverviewCachedFactsWarmthChecker {
   final ResumoParcelasMensalCacheStrategy _monthlyStrategy;
   final DateTime Function() _clock;
 
-  Future<bool> areDailyMonthlyFactsWarm({
+  Future<AgentQueryFactsPrefetch?> prefetchDailyMonthlyFacts({
     required String userId,
     required List<AgentQueryTarget> targets,
     required ResumoTotalDiarioVendasFilter dailyFilter,
@@ -33,7 +34,7 @@ final class OverviewCachedFactsWarmthChecker {
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
   }) async {
     if (cachePolicy != AgentQueryLoadPolicy.defaultLoad || targets.isEmpty) {
-      return false;
+      return null;
     }
 
     final sections = sectionRequest.sectionBatchSections;
@@ -58,9 +59,7 @@ final class OverviewCachedFactsWarmthChecker {
               )
               .closedBucketIds
         : const <String>[];
-    if (dailyBuckets.isEmpty && monthlyBuckets.isEmpty) {
-      return true;
-    }
+    final prefetch = AgentQueryFactsPrefetch(_factsStore);
 
     for (final target in targets) {
       for (final bucketId in dailyBuckets) {
@@ -70,12 +69,8 @@ final class OverviewCachedFactsWarmthChecker {
           bucketId: bucketId,
           rangeFilter: dailyFilter,
         );
-        final payload = await _factsStore.readPayload(
-          storageKey: key,
-          expectedSchemaVersion: _dailyStrategy.schemaVersion,
-        );
-        if (payload == null || payload.isEmpty) {
-          return false;
+        if (!await prefetch.probe(key, _dailyStrategy.schemaVersion)) {
+          return null;
         }
       }
       for (final bucketId in monthlyBuckets) {
@@ -85,15 +80,11 @@ final class OverviewCachedFactsWarmthChecker {
           bucketId: bucketId,
           rangeFilter: monthlyFilter,
         );
-        final payload = await _factsStore.readPayload(
-          storageKey: key,
-          expectedSchemaVersion: _monthlyStrategy.schemaVersion,
-        );
-        if (payload == null || payload.isEmpty) {
-          return false;
+        if (!await prefetch.probe(key, _monthlyStrategy.schemaVersion)) {
+          return null;
         }
       }
     }
-    return true;
+    return prefetch;
   }
 }

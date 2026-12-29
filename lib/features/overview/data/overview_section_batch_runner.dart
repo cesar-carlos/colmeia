@@ -119,6 +119,7 @@ final class OverviewSectionBatchRunner {
       target: target,
       mensalFilter: mensalFilter,
       dailyTotalFilter: dailyTotalFilter,
+      indexes: batch.indexes,
       monthlyRows: mapped.monthlyRows,
       dailyRows: mapped.dailyRows,
       cachePolicy: cachePolicy,
@@ -132,6 +133,7 @@ final class OverviewSectionBatchRunner {
     required AgentQueryTarget target,
     required ResumoParcelasMensalFilter mensalFilter,
     required ResumoTotalDiarioVendasFilter dailyTotalFilter,
+    required OverviewSectionBatchCommandIndexes indexes,
     required List<ResumoParcelasMensalRow> monthlyRows,
     required List<ResumoTotalDiarioVendasRow> dailyRows,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
@@ -141,18 +143,17 @@ final class OverviewSectionBatchRunner {
     if (persister == null) {
       return;
     }
-    await persister.persistDailyRows(
+    // Cached repositories already persist their own misses. Only the SQL
+    // sections need to be written here, including on a mixed load.
+    await persister.persistRows(
       userId: userId,
       agentId: target.agentId,
-      filter: dailyTotalFilter,
-      rows: dailyRows,
-      cachePolicy: cachePolicy,
-    );
-    await persister.persistMonthlyRows(
-      userId: userId,
-      agentId: target.agentId,
-      filter: mensalFilter,
-      rows: monthlyRows,
+      daily: indexes.daily == null
+          ? null
+          : (filter: dailyTotalFilter, rows: dailyRows),
+      monthly: indexes.monthly == null
+          ? null
+          : (filter: mensalFilter, rows: monthlyRows),
       cachePolicy: cachePolicy,
     );
     if (cachePolicy != AgentQueryLoadPolicy.forceRefresh &&

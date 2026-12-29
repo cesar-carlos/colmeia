@@ -1,4 +1,4 @@
-import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
+import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_mensal_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_mensal_row.dart';
@@ -6,145 +6,182 @@ import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diar
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_row.dart';
 import 'package:colmeia/features/overview/data/overview_batch_facts_persister.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mocktail/mocktail.dart';
 
-class _MockFactsStore extends Mock implements AgentQueryFactsStore {}
+import '../../agent_queries/data/facts/memory_agent_query_facts_store.dart';
 
 void main() {
-  late _MockFactsStore factsStore;
+  late MemoryAppCacheStore memory;
   late OverviewBatchFactsPersister persister;
 
   final clock = DateTime(2026, 4, 8);
 
   setUp(() {
-    factsStore = _MockFactsStore();
+    memory = MemoryAppCacheStore();
     persister = OverviewBatchFactsPersister(
-      factsStore: factsStore,
+      factsStore: HiveAgentQueryFactsStore(memory),
       clock: () => clock,
     );
-    when(
-      () => factsStore.writePayload(
-        storageKey: any(named: 'storageKey'),
-        payload: any(named: 'payload'),
-        schemaVersion: any(named: 'schemaVersion'),
-      ),
-    ).thenAnswer((_) async {});
   });
 
-  test('persistDailyRows writes closed day buckets only', () async {
+  test('should update the index once for daily and monthly facts', () async {
+    await persister.persistRows(
+      userId: 'user-1',
+      agentId: 'agent-1',
+      daily: (
+        filter: ResumoTotalDiarioVendasFilter(
+          dataVendaInicio: DateTime(2026, 4),
+          dataVendaFim: clock,
+        ),
+        rows: [
+          for (final day in [1, 3, 7, 8])
+            ResumoTotalDiarioVendasRow(
+              codEmpresa: 1,
+              codFilial: 1,
+              dataVenda: DateTime(2026, 4, day),
+              qtdVendas: 1,
+              valorTotalDiarioVenda: 50,
+            ),
+        ],
+      ),
+      monthly: (
+        filter: ResumoParcelasMensalFilter(
+          dataVendaInicio: DateTime(2026, 3),
+          dataVendaFim: DateTime(2026, 3, 31),
+        ),
+        rows: const [
+          ResumoParcelasMensalRow(
+            codEmpresa: 1,
+            codFilial: 1,
+            ano: 2026,
+            mes: 3,
+            anoMes: '2026/03',
+            qtdVendas: 1,
+            valorParcela: 10,
+          ),
+        ],
+      ),
+    );
+    expect(memory.reads, [endsWith('__lru_v1')]);
+    expect(
+      memory.writes.where((key) => key.contains(':monthlyParcels:')),
+      hasLength(1),
+    );
+    expect(
+      memory.writes.where((key) => key.endsWith('__lru_v1')),
+      hasLength(1),
+    );
+    expect(
+      memory.writes.where((key) => key.contains(':dailySales:')),
+      hasLength(3),
+    );
+  });
+
+  test('should write closed day buckets only', () async {
     final filter = ResumoTotalDiarioVendasFilter(
       dataVendaInicio: DateTime(2026, 4),
       dataVendaFim: DateTime(2026, 4, 7),
     );
 
-    await persister.persistDailyRows(
+    await persister.persistRows(
       userId: 'user-1',
       agentId: 'agent-1',
-      filter: filter,
-      rows: [
-        ResumoTotalDiarioVendasRow(
-          codEmpresa: 1,
-          codFilial: 1,
-          dataVenda: DateTime(2026, 4, 7),
-          qtdVendas: 2,
-          valorTotalDiarioVenda: 50,
-        ),
-      ],
+      daily: (
+        filter: filter,
+        rows: [
+          ResumoTotalDiarioVendasRow(
+            codEmpresa: 1,
+            codFilial: 1,
+            dataVenda: DateTime(2026, 4, 7),
+            qtdVendas: 2,
+            valorTotalDiarioVenda: 50,
+          ),
+        ],
+      ),
     );
 
-    verify(
-      () => factsStore.writePayload(
-        storageKey: any(named: 'storageKey'),
-        payload: any(named: 'payload'),
-        schemaVersion: any(named: 'schemaVersion'),
-      ),
-    ).called(greaterThan(0));
+    expect(memory.writes, hasLength(2));
   });
 
-  test('persistDailyRows skips when policy is forceRefresh', () async {
-    await persister.persistDailyRows(
+  test('should skip daily facts when policy is forceRefresh', () async {
+    await persister.persistRows(
       userId: 'user-1',
       agentId: 'agent-1',
-      filter: ResumoTotalDiarioVendasFilter(
-        dataVendaInicio: DateTime(2026, 4),
-        dataVendaFim: DateTime(2026, 4, 7),
+      daily: (
+        filter: ResumoTotalDiarioVendasFilter(
+          dataVendaInicio: DateTime(2026, 4),
+          dataVendaFim: DateTime(2026, 4, 7),
+        ),
+        rows: [
+          ResumoTotalDiarioVendasRow(
+            codEmpresa: 1,
+            codFilial: 1,
+            dataVenda: DateTime(2026, 4, 7),
+            qtdVendas: 2,
+            valorTotalDiarioVenda: 50,
+          ),
+        ],
       ),
-      rows: const <ResumoTotalDiarioVendasRow>[],
       cachePolicy: AgentQueryLoadPolicy.forceRefresh,
     );
 
-    verifyNever(
-      () => factsStore.writePayload(
-        storageKey: any(named: 'storageKey'),
-        payload: any(named: 'payload'),
-        schemaVersion: any(named: 'schemaVersion'),
-      ),
-    );
+    expect(memory.writes, isEmpty);
   });
 
   test(
     'monthly facts exclude both partial boundaries of a custom range',
     () async {
-      await persister.persistMonthlyRows(
+      await persister.persistRows(
         userId: 'user-1',
         agentId: 'agent-1',
-        filter: ResumoParcelasMensalFilter(
-          dataVendaInicio: DateTime(2026, 1, 20),
-          dataVendaFim: DateTime(2026, 3, 10),
+        monthly: (
+          filter: ResumoParcelasMensalFilter(
+            dataVendaInicio: DateTime(2026, 1, 20),
+            dataVendaFim: DateTime(2026, 3, 10),
+          ),
+          rows: [
+            for (final month in [1, 2, 3])
+              ResumoParcelasMensalRow(
+                codEmpresa: 1,
+                codFilial: 1,
+                ano: 2026,
+                mes: month,
+                anoMes: '2026/0$month',
+                qtdVendas: 1,
+                valorParcela: 10,
+              ),
+          ],
         ),
-        rows: [
-          for (final month in [1, 2, 3])
-            ResumoParcelasMensalRow(
-              codEmpresa: 1,
-              codFilial: 1,
-              ano: 2026,
-              mes: month,
-              anoMes: '2026/0$month',
-              qtdVendas: 1,
-              valorParcela: 10,
-            ),
-        ],
       );
-      final writes = verify(
-        () => factsStore.writePayload(
-          storageKey: captureAny(named: 'storageKey'),
-          payload: any(named: 'payload'),
-          schemaVersion: any(named: 'schemaVersion'),
-        ),
-      ).captured;
+      final writes = memory.writes.where((key) => !key.endsWith('__lru_v1'));
       expect(writes.single, endsWith(':2026-02'));
     },
   );
 
-  test('persistMonthlyRows writes closed month buckets', () async {
+  test('should write closed month buckets', () async {
     final filter = ResumoParcelasMensalFilter(
       dataVendaInicio: DateTime(2026),
       dataVendaFim: DateTime(2026, 3, 31),
     );
 
-    await persister.persistMonthlyRows(
+    await persister.persistRows(
       userId: 'user-1',
       agentId: 'agent-1',
-      filter: filter,
-      rows: const [
-        ResumoParcelasMensalRow(
-          codEmpresa: 1,
-          codFilial: 1,
-          ano: 2026,
-          mes: 2,
-          anoMes: '2026/02',
-          qtdVendas: 1,
-          valorParcela: 10,
-        ),
-      ],
+      monthly: (
+        filter: filter,
+        rows: const [
+          ResumoParcelasMensalRow(
+            codEmpresa: 1,
+            codFilial: 1,
+            ano: 2026,
+            mes: 2,
+            anoMes: '2026/02',
+            qtdVendas: 1,
+            valorParcela: 10,
+          ),
+        ],
+      ),
     );
 
-    verify(
-      () => factsStore.writePayload(
-        storageKey: any(named: 'storageKey'),
-        payload: any(named: 'payload'),
-        schemaVersion: any(named: 'schemaVersion'),
-      ),
-    ).called(greaterThan(0));
+    expect(memory.writes, hasLength(2));
   });
 }
