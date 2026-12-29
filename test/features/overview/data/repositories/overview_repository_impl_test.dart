@@ -23,6 +23,7 @@ import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries
 import 'package:colmeia/features/client_agents/domain/entities/agent_connection_status.dart';
 import 'package:colmeia/features/overview/data/overview_batch_facts_persister.dart';
 import 'package:colmeia/features/overview/data/overview_batch_loader.dart';
+import 'package:colmeia/features/overview/data/overview_repository_support.dart';
 import 'package:colmeia/features/overview/data/repositories/overview_repository_impl.dart';
 import 'package:colmeia/features/overview/domain/entities/overview_agent_query_failure_detail.dart';
 import 'package:colmeia/features/overview/domain/entities/overview_section_request.dart';
@@ -121,6 +122,20 @@ void main() {
       );
     });
   }
+
+  test(
+    'the rolling overview covers the last 30 local dates across clock changes',
+    () {
+      for (final end in [DateTime(2018, 11, 6), DateTime(2019, 2, 18)]) {
+        final period = buildOverviewPeriod(
+          const DashboardFilter(),
+          now: () => end,
+        );
+        expect(period.start, DateTime(end.year, end.month, end.day - 29));
+        expect(period.end, end);
+      }
+    },
+  );
 
   group('overview financial completeness', () {
     void resolveTargets(int count) {

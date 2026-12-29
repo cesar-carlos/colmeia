@@ -1,3 +1,4 @@
+import 'package:colmeia/features/agent_queries/domain/cache/calendar_bucket_closure.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_row.dart';
 
 /// One calendar day per row across the filter start/end dates (inclusive),
@@ -11,27 +12,15 @@ abstract final class ResumoTotalDiarioVendasCompletePeriod {
     required DateTime dataVendaFim,
     required Iterable<ResumoTotalDiarioVendasRow> rows,
   }) {
-    final start = DateTime(
-      dataVendaInicio.year,
-      dataVendaInicio.month,
-      dataVendaInicio.day,
-    );
-    final end = DateTime(
-      dataVendaFim.year,
-      dataVendaFim.month,
-      dataVendaFim.day,
-    );
+    final start = CalendarBucketClosure.startOfDay(dataVendaInicio);
+    final end = CalendarBucketClosure.startOfDay(dataVendaFim);
     if (end.isBefore(start)) {
       return <ResumoTotalDiarioVendasRow>[];
     }
 
     final byDay = <DateTime, ({int qtdVendas, double valor})>{};
     for (final row in rows) {
-      final d = DateTime(
-        row.dataVenda.year,
-        row.dataVenda.month,
-        row.dataVenda.day,
-      );
+      final d = CalendarBucketClosure.startOfDay(row.dataVenda);
       final acc = byDay[d];
       if (acc == null) {
         byDay[d] = (
@@ -59,7 +48,7 @@ abstract final class ResumoTotalDiarioVendasCompletePeriod {
           valorTotalDiarioVenda: acc?.valor ?? 0,
         ),
       );
-      cursor = cursor.add(const Duration(days: 1));
+      cursor = CalendarBucketClosure.nextDay(cursor);
     }
     return out;
   }

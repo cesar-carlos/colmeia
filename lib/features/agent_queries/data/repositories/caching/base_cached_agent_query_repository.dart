@@ -330,8 +330,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       final day = CalendarBucketClosure.parseDayBucketId(bucketId);
       final isContiguous =
           previousDay != null &&
-          day != null &&
-          day.difference(previousDay).inDays == 1;
+          day == CalendarBucketClosure.nextDay(previousDay);
       if (isContiguous) {
         current.add(bucketId);
       } else {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_result_completeness.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
@@ -46,6 +47,31 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
         record.state.status != CacheRefreshStatus.accessUnavailable &&
         success != null &&
         DateTime.now().toUtc().difference(success) < record.schedule.interval;
+  }
+
+  /// Only a cache miss may fall through to SQL. A failed availability
+  /// check must reach the caller without serving the snapshot or retrying.
+  Future<AppResult<T>?> _readSnapshot<T extends Object>({
+    required String? user,
+    required String agent,
+    required String key,
+    required String kind,
+    required T? Function(Map<String, dynamic>) decode,
+  }) async {
+    try {
+      final entry = await _read(user, agent, key);
+      if (entry == null || entry['kind'] != kind) return null;
+      final value = decode(entry);
+      return value == null ? null : Success(value);
+    } on Object catch (error, stackTrace) {
+      return Failure(
+        mapToAppFailure(
+          error,
+          stackTrace: stackTrace,
+          fallbackMessage: 'Unable to read scheduled query snapshot',
+        ),
+      );
+    }
   }
 
   Future<Map<String, dynamic>?> _read(
@@ -106,23 +132,22 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
         (request.allowScheduledSnapshot ?? !request.skipTransportCache) &&
         !(cancelScope?.skipScheduledSnapshots ?? false) &&
         !(cancelScope?.isCancelled ?? false)) {
-      final saved = await _read(
-        request.trimmedRequestingUserId,
-        request.trimmedAgentId,
-        key,
+      final snapshot = await _readSnapshot<AgentSqlExecutionResult>(
+        user: request.trimmedRequestingUserId,
+        agent: request.trimmedAgentId,
+        key: key,
+        kind: 'sql',
+        decode: (saved) => AgentSqlExecutionResult(
+          rows: (saved['rows'] as List)
+              .map((r) => Map<String, dynamic>.from(r as Map))
+              .toList(),
+          rowCount: saved['rowCount'] as int,
+        ),
       );
-      if (saved != null &&
-          saved['kind'] == 'sql' &&
-          !(cancelScope?.isCancelled ?? false)) {
-        return Success(
-          AgentSqlExecutionResult(
-            rows: (saved['rows'] as List)
-                .map((r) => Map<String, dynamic>.from(r as Map))
-                .toList(),
-            rowCount: saved['rowCount'] as int,
-          ),
-        );
+      if (cancelScope?.isCancelled ?? false) {
+        return const Failure(OperationCancelledFailure());
       }
+      if (snapshot != null) return snapshot;
     }
     final result = await _delegate.executeSql(
       capture == null
@@ -162,43 +187,47 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
         (request.allowScheduledSnapshot ?? !request.skipTransportCache) &&
         !(cancelScope?.skipScheduledSnapshots ?? false) &&
         !(cancelScope?.isCancelled ?? false)) {
-      final saved = await _read(
-        request.trimmedRequestingUserId,
-        request.trimmedAgentId,
-        key,
-      );
-      if (saved != null &&
-          saved['kind'] == 'batch' &&
-          !(cancelScope?.isCancelled ?? false)) {
-        final items = (saved['items'] as List).map((e) {
-          final m = e as Map;
-          final index = m['index'];
-          return AgentSqlBatchExecutionItem(
-            index: index is int ? index : -1,
-            ok: true,
-            rows: (m['rows'] as List)
-                .map((r) => Map<String, dynamic>.from(r as Map))
-                .toList(),
-            rowCount: m['rowCount'] as int,
-            columnMetadata: (m['columns'] as List)
-                .map((r) => Map<String, dynamic>.from(r as Map))
-                .toList(),
+      final snapshot = await _readSnapshot<AgentSqlBatchExecutionResult>(
+        user: request.trimmedRequestingUserId,
+        agent: request.trimmedAgentId,
+        key: key,
+        kind: 'batch',
+        decode: (saved) {
+          final items = (saved['items'] as List).map((e) {
+            final m = e as Map;
+            final index = m['index'];
+            return AgentSqlBatchExecutionItem(
+              index: index is int ? index : -1,
+              ok: true,
+              rows: (m['rows'] as List)
+                  .map((r) => Map<String, dynamic>.from(r as Map))
+                  .toList(),
+              rowCount: m['rowCount'] as int,
+              columnMetadata: (m['columns'] as List)
+                  .map((r) => Map<String, dynamic>.from(r as Map))
+                  .toList(),
+            );
+          }).toList();
+          final batch = AgentSqlBatchExecutionResult(
+            items: items,
+            totalCommands: items.length,
+            successfulCommands: items.length,
+            failedCommands: 0,
           );
-        }).toList();
-        final batch = AgentSqlBatchExecutionResult(
-          items: items,
-          totalCommands: items.length,
-          successfulCommands: items.length,
-          failedCommands: 0,
-        );
-        if (AgentSqlResultCompleteness.canCacheBatch(
-          batch,
-          commandCount: request.commands.length,
-          maxRows: request.options?.maxRows,
-        )) {
-          return Success(batch);
-        }
+          if (AgentSqlResultCompleteness.canCacheBatch(
+            batch,
+            commandCount: request.commands.length,
+            maxRows: request.options?.maxRows,
+          )) {
+            return batch;
+          }
+          return null;
+        },
+      );
+      if (cancelScope?.isCancelled ?? false) {
+        return const Failure(OperationCancelledFailure());
       }
+      if (snapshot != null) return snapshot;
     }
     final result = await _delegate.executeSqlBatch(
       capture == null

@@ -348,6 +348,40 @@ void main() {
       },
     );
 
+    for (final (year, month, first) in [(2019, 2, 15), (2018, 11, 3)]) {
+      test(
+        'coalesces and caches consecutive calendar days from $year-$month-$first',
+        () async {
+          final dates = [
+            for (var i = 0; i < 4; i++) DateTime(year, month, first + i),
+          ];
+          final filter = ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: dates.first,
+            dataVendaFim: dates.last,
+          );
+          fakeDelegate.rows = [
+            for (final date in dates)
+              ResumoTotalDiarioVendasRow(
+                codEmpresa: 1,
+                codFilial: 1,
+                dataVenda: date,
+                qtdVendas: date.day,
+                valorTotalDiarioVenda: 10,
+              ),
+          ];
+          for (var attempt = 0; attempt < 2; attempt++) {
+            final result = await cachingRepo.load(
+              userId: 'u1',
+              agentId: 'a1',
+              filter: filter,
+            );
+            expect(result.getOrThrow().map((row) => row.dataVenda), dates);
+          }
+          expect(fakeDelegate.loadCount, 1);
+        },
+      );
+    }
+
     test(
       'defaultLoad without batch support coalesces open days into one range load',
       () async {
@@ -515,7 +549,7 @@ final class _RangeAwareDelegate implements ResumoTotalDiarioVendasRepository {
     for (
       var day = start;
       !day.isAfter(end);
-      day = day.add(const Duration(days: 1))
+      day = DateTime(day.year, day.month, day.day + 1)
     ) {
       rows.add(
         ResumoTotalDiarioVendasRow(

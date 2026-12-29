@@ -439,6 +439,105 @@ void main() {
         .thenAnswer((_) async => record);
   }
 
+  group('snapshot authorization errors', () {
+    const batch = AgentSqlExecuteBatchRequest(
+      agentId: 'agent',
+      requestingUserId: 'user',
+      commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT value FROM report')],
+    );
+
+    setUp(() async {
+      await seed(
+        queriesByKey: {
+          AgentQueriesRequestKey.build(request): {
+            'kind': 'sql',
+            'rows': response.rows,
+            'rowCount': 1,
+          },
+          AgentQueriesRequestKey.buildBatch(batch): {
+            'kind': 'batch',
+            'items': [
+              {
+                'index': 0,
+                'rows': response.rows,
+                'rowCount': 1,
+                'columns': <Map<String, dynamic>>[],
+              },
+            ],
+          },
+        },
+      );
+    });
+
+    for (final batchMode in [false, true]) {
+      final mode = batchMode ? 'batch' : 'single';
+      Future<AppFailure?> execute({AgentQueriesCancelScope? scope}) async =>
+          batchMode
+          ? (await repository.executeSqlBatch(
+              batch,
+              cancelScope: scope,
+            )).exceptionOrNull()
+          : (await repository.executeSql(
+              request,
+              cancelScope: scope,
+            )).exceptionOrNull();
+
+      test(
+        '$mode preserves network failure and retry metadata without SQL fallback',
+        () async {
+          const failure = NetworkFailure(
+            message: 'hub offline',
+            retryAfter: Duration(seconds: 45),
+            context: {'refreshHubUnavailable': true},
+          );
+          when(() => presence.reconcile('user', 'agent'))
+              .thenAnswer((_) async => throw failure);
+          final result = await execute();
+          expect(result, isA<NetworkFailure>());
+          expect((result! as NetworkFailure).retryAfter, failure.retryAfter);
+          expect(result.context['refreshHubUnavailable'], isTrue);
+          verify(() => presence.reconcile('user', 'agent')).called(1);
+          verifyNever(() => store.read('user', 'job', includeSnapshot: false));
+          verifyZeroInteractions(queries);
+        },
+      );
+
+      test(
+        '$mode returns a thrown authorization failure without using the snapshot',
+        () async {
+          const failure = AuthorizationFailure(message: 'revoked');
+          when(() => presence.reconcile('user', 'agent')).thenThrow(failure);
+          expect(await execute(), same(failure));
+          verifyZeroInteractions(queries);
+        },
+      );
+
+      test('$mode stops when cancelled during the presence check', () async {
+        final scope = AgentQueriesCancelScope();
+        when(() => presence.reconcile('user', 'agent')).thenAnswer((_) async {
+          scope.cancelAll();
+          return RefreshAgentAvailability.online;
+        });
+        expect(await execute(scope: scope), isA<OperationCancelledFailure>());
+        verifyZeroInteractions(queries);
+      });
+
+      test(
+        '$mode maps unexpected errors rechecking the authorized generation',
+        () async {
+          final error = StateError('failed to recheck snapshot');
+          when(() => store.read('user', 'job', includeSnapshot: false))
+              .thenThrow(error);
+          final failure = await execute();
+          expect(failure, isA<UnknownFailure>());
+          expect(failure?.cause, same(error));
+          verify(() => presence.reconcile('user', 'agent')).called(1);
+          verifyZeroInteractions(queries);
+        },
+      );
+    }
+  });
+
   test('should reload a scheduled batch with duplicate slots', () async {
     const batch = AgentSqlExecuteBatchRequest(
       agentId: 'agent',

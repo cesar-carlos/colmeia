@@ -66,7 +66,7 @@ OverviewPeriod buildOverviewPeriod(
   } else {
     final clock = now();
     end = DateTime(clock.year, clock.month, clock.day);
-    start = end.subtract(const Duration(days: 29));
+    start = DateTime(end.year, end.month, end.day - 29);
   }
 
   return OverviewPeriod(start: start, end: end);

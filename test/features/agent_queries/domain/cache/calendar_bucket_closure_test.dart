@@ -3,6 +3,28 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('CalendarBucketClosure', () {
+    // Includes both historical DST transitions in America/Sao_Paulo.
+    for (final (year, month, first) in [
+      (2019, 2, 15),
+      (2018, 11, 3),
+      (2024, 3, 30),
+      (2024, 2, 28),
+      (2025, 12, 30),
+    ]) {
+      test(
+        'daysInRange visits each local date once from $year-$month-$first',
+        () {
+          final days = CalendarBucketClosure.daysInRange(
+            start: DateTime(year, month, first, 14),
+            end: DateTime(year, month, first + 3, 9),
+          );
+          expect(days, [
+            for (var i = 0; i < 4; i++) DateTime(year, month, first + i),
+          ]);
+        },
+      );
+    }
+
     test('isCalendarDayClosed is true before today', () {
       final clock = DateTime(2026, 6, 2);
       expect(

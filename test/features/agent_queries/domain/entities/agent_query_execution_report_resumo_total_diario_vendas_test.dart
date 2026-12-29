@@ -5,6 +5,7 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execu
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_execution_strategy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_complete_period.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_row.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,6 +57,25 @@ void main() {
       check(merged).length.equals(1);
       check(merged.single.qtdVendas).equals(3);
       check(merged.single.valorTotalDiarioVenda).equals(15);
+    });
+
+    test('daily chart keeps sales after a daylight saving transition', () {
+      final filled = ResumoTotalDiarioVendasCompletePeriod.fill(
+        dataVendaInicio: DateTime(2019, 2, 15),
+        dataVendaFim: DateTime(2019, 2, 18),
+        rows: [
+          for (final day in [16, 17, 18])
+            ResumoTotalDiarioVendasRow(
+              codEmpresa: 1,
+              codFilial: 1,
+              dataVenda: DateTime(2019, 2, day, 12),
+              qtdVendas: day,
+              valorTotalDiarioVenda: day.toDouble(),
+            ),
+        ],
+      );
+      expect(filled.map((row) => row.dataVenda.day), [15, 16, 17, 18]);
+      expect(filled.map((row) => row.valorTotalDiarioVenda), [0, 16, 17, 18]);
     });
 
     test(

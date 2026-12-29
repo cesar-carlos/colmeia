@@ -4,6 +4,10 @@ abstract final class CalendarBucketClosure {
     return DateTime(dateTime.year, dateTime.month, dateTime.day);
   }
 
+  /// Local days can span 23 or 25 hours, or begin after midnight.
+  static DateTime nextDay(DateTime day) =>
+      DateTime(day.year, day.month, day.day + 1);
+
   static bool isCalendarDayClosed({
     required DateTime day,
     required DateTime clock,
@@ -39,7 +43,7 @@ abstract final class CalendarBucketClosure {
     final days = <DateTime>[];
     while (!cursor.isAfter(last)) {
       days.add(cursor);
-      cursor = cursor.add(const Duration(days: 1));
+      cursor = nextDay(cursor);
     }
     return days;
   }
