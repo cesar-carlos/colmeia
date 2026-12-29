@@ -130,6 +130,11 @@ Other keys remain writable. Cancelled repository loads return
 `OperationCancelledFailure`. Already submitted mutations run in queue order.
 The guard applies within one store instance. Browser tabs have separate stores.
 
+Concurrent target resolutions share approved pages and presence within the
+same user and generation. Token reads cover the union of approved selections.
+The token-free catalog and its derived selections expire together. A selected
+resolution never fills the all-agent entry.
+
 The target resolver checks the resolution cache generation after asynchronous
 steps. Invalidating a user cancels that user's pending resolutions. Clearing
 the catalog cancels pending resolutions for all users.
@@ -310,6 +315,12 @@ write publishes its pointer, size, query fingerprints and state atomically. Fail
 discarded writes leave the previous pointer valid and cannot report success. Listing,
 eligibility and diagnostics read only metadata; ordinary cache lookups load a result
 only after its fingerprint matches. Obsolete generations are cleaned after publication.
+
+`ScheduledQuerySnapshots` indexes the active user's metadata by agent and query
+fingerprint. A lookup checks `refresh/v1/<user>/query-index-revision` before
+reusing the index. Publishing or deleting a job rotates this marker under the
+user lock, including changes from another tab. Clearing the user removes it.
+Each matching read still checks freshness, authorization and the active generation.
 
 Format 1 records migrate lazily under the user index lock, retaining the old record
 until publication succeeds. Invalid JSON, identity mismatches and unsupported record

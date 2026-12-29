@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
+import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_parcelas_mensal_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_total_diario_vendas_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_parcelas_mensal_repository_impl.dart';
@@ -13,7 +14,10 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_query_cache
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_mensal_filter.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_mensal_row.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_row.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
@@ -94,6 +98,9 @@ void main() {
   late CachingResumoTotalDiarioVendasRepositoryImpl cachingRepo;
 
   setUpAll(() {
+    registerFallbackValue(
+      const AgentSqlExecuteRequest(agentId: 'fallback', sql: 'SELECT 1'),
+    );
     registerFallbackValue(
       const AgentSqlExecuteBatchRequest(
         agentId: 'fallback',
@@ -390,6 +397,215 @@ void main() {
       },
     );
   }
+
+  group('monthly range grouping', () {
+    late CachingResumoParcelasMensalRepositoryImpl monthly;
+    final requests = <AgentSqlExecuteRequest>[];
+    Map<String, dynamic> row(int year, int month) => {
+      'CodEmpresa': 1,
+      'CodFilial': 1,
+      'Ano': year,
+      'Mes': month,
+      'QtdVendas': month,
+      'ValorParcela': 45.0,
+    };
+    setUp(() {
+      requests.clear();
+      monthly = CachingResumoParcelasMensalRepositoryImpl(
+        delegate: ResumoParcelasMensalRepositoryImpl(agentQueries),
+        factsStore: memoryAgentQueryFactsStore(),
+        agentQueriesRepository: agentQueries,
+        clock: () => clock,
+      );
+      when(() => agentQueries.executeSql(any())).thenAnswer((invocation) async {
+        final request =
+            invocation.positionalArguments.single as AgentSqlExecuteRequest;
+        requests.add(request);
+        final params = request.namedParams;
+        final months = CalendarBucketClosure.monthsInRange(
+          start: DateTime.parse(params['dataVendaInicio']! as String),
+          end: DateTime.parse(params['dataVendaFim']! as String),
+        );
+        return Success(
+          AgentSqlExecutionResult(
+            rows: [for (final m in months) row(m.year, m.month)],
+            rowCount: months.length,
+          ),
+        );
+      });
+    });
+
+    test('twelve closed months across years use one bounded SQL command and warm all keys', () async {
+      final filter = ResumoParcelasMensalFilter(
+        dataVendaInicio: DateTime(2025, 6),
+        dataVendaFim: DateTime(2026, 5, 31),
+      );
+      for (var i = 0; i < 2; i++) {
+        final result = await monthly.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: filter,
+        );
+        expect(result.getOrThrow().map((r) => r.mes), [
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          1,
+          2,
+          3,
+          4,
+          5,
+        ]);
+      }
+      expect(
+        requests.single.executeOptions?.maxRows,
+        AgentQueriesBoundedResultMaxRows.resumoParcelasMensal,
+      );
+      expect(requests.single.namedParams['dataVendaInicio'], '2025-06-01');
+      expect(requests.single.namedParams['dataVendaFim'], '2026-05-31');
+      verifyNever(() => agentQueries.executeSqlBatch(any()));
+    });
+
+    test('splits on a warm month and preserves partial dates and filter dimensions', () async {
+      final filter = ResumoParcelasMensalFilter(
+        dataVendaInicio: DateTime(2026, 1, 12),
+        dataVendaFim: DateTime(2026, 5, 8),
+        codEmpresa: 7,
+        codVendedor: 22,
+        preVenda: 'S',
+      );
+      const monthlyStrategy = ResumoParcelasMensalCacheStrategy();
+      String key(String id) => monthlyStrategy.storageKey(
+        userId: 'u1',
+        agentId: 'a1',
+        bucketId: id,
+        rangeFilter: filter,
+      );
+      await monthly.factsStore.writePayload(
+        storageKey: key('2026-03'),
+        schemaVersion: monthlyStrategy.schemaVersion,
+        payload: monthlyStrategy.encodePayload(const [
+          ResumoParcelasMensalRow(
+            codEmpresa: 7,
+            codFilial: 1,
+            ano: 2026,
+            mes: 3,
+            anoMes: '2026/03',
+            qtdVendas: 99,
+            valorParcela: 100,
+          ),
+        ]),
+      );
+      final result = await monthly.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+      expect(result.getOrThrow().map((r) => r.qtdVendas), [1, 2, 99, 4, 5]);
+      expect(
+        requests.map(
+          (r) =>
+              (r.namedParams['dataVendaInicio'], r.namedParams['dataVendaFim']),
+        ),
+        [
+          ('2026-01-12', '2026-02-28'),
+          ('2026-04-01', '2026-05-08'),
+        ],
+      );
+      for (final request in requests) {
+        expect(request.namedParams['preVenda'], 'S');
+        expect(request.sql, contains('22'));
+      }
+      for (final id in ['2026-01', '2026-05']) {
+        expect(
+          await monthly.factsStore.readPayload(storageKey: key(id)),
+          isNull,
+        );
+      }
+    });
+
+    test('an inconsistent monthly response fails without retrying or warming any key', () async {
+      when(() => agentQueries.executeSql(any())).thenAnswer(
+        (_) async =>
+            Success(AgentSqlExecutionResult(rows: [row(2026, 1)], rowCount: 2)),
+      );
+      final filter = ResumoParcelasMensalFilter(
+        dataVendaInicio: DateTime(2026),
+        dataVendaFim: DateTime(2026, 2, 28),
+      );
+      final result = await monthly.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+      expect(result.exceptionOrNull(), isA<UnknownFailure>());
+      verify(() => agentQueries.executeSql(any())).called(1);
+      verifyNever(() => agentQueries.executeSqlBatch(any()));
+      for (final id in ['2026-01', '2026-02']) {
+        final key = const ResumoParcelasMensalCacheStrategy().storageKey(
+          userId: 'u1',
+          agentId: 'a1',
+          bucketId: id,
+          rangeFilter: filter,
+        );
+        expect(await monthly.factsStore.readPayload(storageKey: key), isNull);
+      }
+    });
+
+    test('a capped monthly range retries bounded commands instead of persisting a partial result', () async {
+      const limit = AgentQueriesBoundedResultMaxRows.resumoParcelasMensal;
+      when(() => agentQueries.executeSql(any())).thenAnswer(
+        (_) async => Success(
+          AgentSqlExecutionResult(
+            rows: List.filled(limit, row(2026, 1)),
+            rowCount: limit,
+          ),
+        ),
+      );
+      when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
+        (_) async => Success(
+          AgentSqlBatchExecutionResult(
+            totalCommands: 2,
+            successfulCommands: 2,
+            failedCommands: 0,
+            items: [
+              for (var i = 0; i < 2; i++)
+                AgentSqlBatchExecutionItem(
+                  index: i,
+                  ok: true,
+                  rows: [row(2026, i + 1)],
+                  rowCount: 1,
+                ),
+            ],
+          ),
+        ),
+      );
+      final filter = ResumoParcelasMensalFilter(
+        dataVendaInicio: DateTime(2026),
+        dataVendaFim: DateTime(2026, 2, 28),
+      );
+      for (var i = 0; i < 2; i++) {
+        final result = await monthly.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: filter,
+        );
+        expect(result.getOrThrow().map((r) => r.mes), [1, 2]);
+      }
+      verify(() => agentQueries.executeSql(any())).called(1);
+      final batch =
+          verify(() => agentQueries.executeSqlBatch(captureAny()))
+                  .captured
+                  .single
+              as AgentSqlExecuteBatchRequest;
+      expect(batch.commands, hasLength(2));
+      expect(batch.options?.maxRows, limit);
+    });
+  });
 
   test(
     'monthly batch clips both dates and leaves the full month uncached',

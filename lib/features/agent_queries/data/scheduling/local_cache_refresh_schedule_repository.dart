@@ -31,6 +31,17 @@ class LocalCacheRefreshScheduleRepository
       '${_prefix(user)}job/${Uri.encodeComponent(id)}';
   String _snapshots(String user, String id) =>
       '${_prefix(user)}snapshots/${Uri.encodeComponent(id)}/';
+  String _revisionKey(String user) => '${_prefix(user)}query-index-revision';
+
+  @override
+  Future<String?> queryIndexRevision(String user) =>
+      _cache.getString(_revisionKey(user));
+
+  // Rotate under the index lock before changing metadata. A reader seeing
+  // the new revision waits for this mutation when rebuilding via list().
+  Future<void> _invalidateIndex(String user) =>
+      _write(_revisionKey(user), const Uuid().v4());
+
   Future<List<String>> _ids(String user) async {
     final raw = await _cache.getString('${_prefix(user)}index');
     return raw == null ? [] : (jsonDecode(raw) as List).cast<String>();
@@ -182,6 +193,8 @@ class LocalCacheRefreshScheduleRepository
       currentDayPartial: partial,
       queryKeys: queryKeys,
     );
+    await _invalidateIndex(s.userId);
+    _authorize(s.userId);
     // This single metadata write is the publication point. Failed writes leave the old pointer valid.
     await _write(
       _key(s.userId, s.id),
@@ -284,6 +297,7 @@ class LocalCacheRefreshScheduleRepository
   @override
   Future<void> remove(String user, String id) =>
       _lock.run('index-$user', () async {
+        await _invalidateIndex(user);
         await _cache.removeString(_key(user, id));
         if (await _cache.getString(_key(user, id)) != null) {
           throw const StorageFailure(message: 'schedule_delete_failed');

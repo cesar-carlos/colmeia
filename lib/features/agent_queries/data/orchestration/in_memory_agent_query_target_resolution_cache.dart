@@ -1,4 +1,5 @@
 import 'package:colmeia/core/config/app_environment.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target_resolution.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target_selection_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_query_target_resolution_cache.dart';
@@ -46,6 +47,26 @@ final class InMemoryAgentQueryTargetResolutionCache
   final Map<String, _AgentQueryTargetResolutionCacheEntry> _entries =
       <String, _AgentQueryTargetResolutionCacheEntry>{};
 
+  final _catalogs =
+      <String, ({List<AgentQueryTarget> agents, DateTime loadedAt})>{};
+
+  @override
+  List<AgentQueryTarget>? readCatalog(String userId) {
+    final catalog = _catalogs[userId];
+    if (catalog == null) return null;
+    final age = _now().difference(catalog.loadedAt);
+    if (age.isNegative || age >= _ttl()) {
+      _catalogs.remove(userId);
+      return null;
+    }
+    return catalog.agents;
+  }
+
+  @override
+  void publishCatalog(String userId, List<AgentQueryTarget> agents) {
+    _catalogs[userId] = (agents: List.unmodifiable(agents), loadedAt: _now());
+  }
+
   final _userGenerations = <String, int>{};
   int _globalGeneration = 0;
   int _nextGeneration = 0;
@@ -70,7 +91,7 @@ final class InMemoryAgentQueryTargetResolutionCache
       userId: userId,
       selectionScopeKey: selectionScopeKey,
       resolution: resolution,
-      resolvedAt: _now(),
+      resolvedAt: _catalogs[userId]?.loadedAt ?? _now(),
     );
     _evictOverflowForUser(userId);
   }
@@ -107,6 +128,7 @@ final class InMemoryAgentQueryTargetResolutionCache
 
   @override
   void invalidate({required String userId}) {
+    _catalogs.remove(userId);
     _userGenerations[userId] = ++_nextGeneration;
     _entries.removeWhere((_, entry) => entry.userId == userId);
   }
@@ -114,6 +136,7 @@ final class InMemoryAgentQueryTargetResolutionCache
   @override
   void clearAll() {
     _globalGeneration = ++_nextGeneration;
+    _catalogs.clear();
     _userGenerations.clear();
     _entries.clear();
   }

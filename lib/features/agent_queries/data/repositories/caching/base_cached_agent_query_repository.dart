@@ -6,6 +6,7 @@ import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_batch_item_rows_mapper.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_read_only_batch_options.dart';
+import 'package:colmeia/features/agent_queries/data/agent_sql_result_completeness.dart';
 import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_prefetch.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_sql_repository_execution.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/agent_query_facts_bucket_batch_support.dart';
@@ -15,7 +16,6 @@ import 'package:colmeia/features/agent_queries/domain/cache/agent_query_cache_st
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_fact_kind.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_key_prefix.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
-import 'package:colmeia/features/agent_queries/domain/cache/calendar_bucket_closure.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/consolidation_catalog.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/consolidation_storage_mode.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_cache_invalidate_scope.dart';
@@ -144,6 +144,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
             userId: userId,
             agentId: agentId,
             rangeFilter: filter,
+            allBucketIds: plan.allBucketIdsInRange,
             needNetworkBucketIds: needNetworkBucketIds,
             cachePolicy: cachePolicy,
             clientToken: clientToken,
@@ -238,8 +239,9 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     required Map<String, List<int>> prefetchedPayloads,
   }) {
     final needNetwork = <String>[];
+    final requiredIds = plan.networkBucketIds.toSet();
     for (final bucketId in plan.allBucketIdsInRange) {
-      if (plan.networkBucketIds.contains(bucketId)) {
+      if (requiredIds.contains(bucketId)) {
         needNetwork.add(bucketId);
         continue;
       }
@@ -256,10 +258,10 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     return needNetwork;
   }
 
-  /// Coalesce contiguous day-bucket runs; load isolated misses via batch/unary
-  /// so sparse holes do not re-download days already in cache.
+  /// Coalesce consecutive missing days or months. Batch isolated misses.
   Future<Map<String, AppResult<List<Row>>>>
   _loadNetworkBucketsPreferringContiguousCoalesce({
+    required List<String> allBucketIds,
     required String userId,
     required String agentId,
     required Filter rangeFilter,
@@ -273,24 +275,34 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
   }) async {
     final results = <String, AppResult<List<Row>>>{};
     final singles = <String>[];
-    for (final run in _contiguousDayRuns(needNetworkBucketIds)) {
+    for (final run in _contiguousRuns(
+      allBucketIds,
+      needNetworkBucketIds.toSet(),
+    )) {
       if (run.length >= 2) {
-        results.addAll(
-          await _loadNetworkBucketsViaRangeCoalesce(
-            userId: userId,
-            agentId: agentId,
-            rangeFilter: rangeFilter,
-            needNetworkBucketIds: run,
-            cachePolicy: cachePolicy,
-            clientToken: clientToken,
-            bridgeTimeoutMs: bridgeTimeoutMs,
-            hubPresenceOnlineAgentIdsSnapshot:
-                hubPresenceOnlineAgentIdsSnapshot,
-            hubConnectedFromApprovedCatalogRow:
-                hubConnectedFromApprovedCatalogRow,
-            cancelScope: cancelScope,
-          ),
+        final grouped = await _loadNetworkBucketsViaRangeCoalesce(
+          userId: userId,
+          agentId: agentId,
+          rangeFilter: rangeFilter,
+          needNetworkBucketIds: run,
+          cachePolicy: cachePolicy,
+          clientToken: clientToken,
+          bridgeTimeoutMs: bridgeTimeoutMs,
+          hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
+          hubConnectedFromApprovedCatalogRow:
+              hubConnectedFromApprovedCatalogRow,
+          cancelScope: cancelScope,
         );
+        if (_strategy.factKind == AgentQueryFactKind.monthlyParcels &&
+            AgentSqlResultCompleteness.reachedRowLimit(
+              grouped[run.first]?.exceptionOrNull(),
+            ) &&
+            !(cancelScope?.isCancelled ?? false)) {
+          // Retry with the original per-month bounds. Never split truncated rows.
+          singles.addAll(run);
+        } else {
+          results.addAll(grouped);
+        }
       } else {
         singles.addAll(run);
       }
@@ -315,32 +327,22 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     return results;
   }
 
-  /// Prefer per-bucket batch when misses are sparse inside a wide span, so a
-  /// range coalesce does not re-download many days already in cache.
-  List<List<String>> _contiguousDayRuns(List<String> needNetworkBucketIds) {
-    if (needNetworkBucketIds.isEmpty) {
-      return const <List<String>>[];
-    }
-    final sorted = List<String>.from(needNetworkBucketIds)..sort();
-    final runs = <List<String>>[];
-    var current = <String>[sorted.first];
-    var previousDay = CalendarBucketClosure.parseDayBucketId(sorted.first);
-    for (var i = 1; i < sorted.length; i++) {
-      final bucketId = sorted[i];
-      final day = CalendarBucketClosure.parseDayBucketId(bucketId);
-      final isContiguous =
-          previousDay != null &&
-          day == CalendarBucketClosure.nextDay(previousDay);
-      if (isContiguous) {
-        current.add(bucketId);
-      } else {
-        runs.add(current);
-        current = <String>[bucketId];
+  // The plan already contains every calendar bucket in order, including
+  // partial boundaries. A cache hit ends the run regardless of granularity.
+  Iterable<List<String>> _contiguousRuns(
+    List<String> all,
+    Set<String> missing,
+  ) sync* {
+    var run = <String>[];
+    for (final id in all) {
+      if (missing.contains(id)) {
+        run.add(id);
+      } else if (run.isNotEmpty) {
+        yield run;
+        run = <String>[];
       }
-      previousDay = day;
     }
-    runs.add(current);
-    return runs;
+    if (run.isNotEmpty) yield run;
   }
 
   List<Row>? _tryDecodePayload(List<int> bytes, {required String storageKey}) {

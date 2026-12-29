@@ -80,9 +80,11 @@ Bucket closure uses the **device local calendar** (`DateTime.now()` in the app p
 
 ## Performance
 
-Long ranges use the store batch-read API. Strategies that support range
-coalescing can fill multiple missing buckets from one query; other strategies
-use batches or individual loads. Municipality/branch sales retain one full-period
+Long ranges use the store batch-read API. Consecutive missing days or months
+share one SQL command per range. Cached periods separate ranges. Monthly
+queries preserve partial boundaries and retry per month if the range hits
+the row limit. Isolated misses use batches or individual loads.
+Municipality/branch sales retain one full-period
 bucket (schema version 2), because summing daily `COUNT(DISTINCT)` values changes
 the result. Prefetch runs while the app is alive; it is not an OS background job.
 

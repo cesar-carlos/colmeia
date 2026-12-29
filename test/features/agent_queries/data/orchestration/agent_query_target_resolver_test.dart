@@ -87,6 +87,213 @@ void main() {
       isResultTruncated: truncated,
     );
 
+    test('shares a 50-agent catalog and reads only the union of approved selections', () async {
+      pages(
+        (page) => batch(
+          page,
+          List.generate(50, (i) => 'id-$i'),
+          total: 50,
+          pageSize: 50,
+        ),
+      );
+      final reads = <List<String>>[];
+      when(
+        () => tokenStore.readMany(
+          userId: user,
+          agentIds: any(named: 'agentIds'),
+        ),
+      ).thenAnswer((invocation) async {
+        final ids = (invocation.namedArguments[#agentIds] as Iterable<String>)
+            .toList();
+        reads.add(ids);
+        return {for (final id in ids) id: 'token-$id'};
+      });
+      final results = await Future.wait([
+        resolver.resolve(userId: user, selectedAgentIds: {' id-3 ', 'unknown'}),
+        resolver.resolve(userId: user, selectedAgentIds: {'id-9'}),
+        resolver.resolve(userId: user, selectedAgentIds: {'id-3'}),
+      ]);
+      expect(requests, hasLength(1));
+      expect(reads, [
+        ['id-3', 'id-9'],
+      ]);
+      verify(() => agentsRepository.loadOnlineAgentIds(userId: user)).called(1);
+      expect(
+        results.map(
+          (r) => r.getOrThrow().consideredApprovedTargets.single.clientToken,
+        ),
+        ['token-id-3', 'token-id-9', 'token-id-3'],
+      );
+      expect(resolutionCache.read(userId: user), isNull);
+      final all = (await resolver.resolve(userId: user)).getOrThrow();
+      expect(all.consideredApprovedAgentCount, 50);
+      expect(all.missingClientTokenTargets, isEmpty);
+      expect(requests, hasLength(1));
+    });
+
+    test(
+      'shares pending tokens and fetches only new ids when a selection expands',
+      () async {
+        pages((page) => batch(page, ['a', 'b', 'c'], pageSize: 3));
+        final firstRead = Completer<void>();
+        final secondRead = Completer<void>();
+        final release = Completer<void>();
+        final reads = <List<String>>[];
+        when(
+          () => tokenStore.readMany(
+            userId: user,
+            agentIds: any(named: 'agentIds'),
+          ),
+        ).thenAnswer((invocation) async {
+          final ids = (invocation.namedArguments[#agentIds] as Iterable<String>)
+              .toList();
+          reads.add(ids);
+          if (reads.length == 1) {
+            firstRead.complete();
+            await release.future;
+          } else {
+            secondRead.complete();
+          }
+          return {for (final id in ids) id: 'token-$id'};
+        });
+        final first = resolver.resolve(userId: user, selectedAgentIds: {'a'});
+        await firstRead.future;
+        final expanded = resolver.resolve(
+          userId: user,
+          selectedAgentIds: {'a', 'b'},
+        );
+        await secondRead.future;
+        final independent = await resolver.resolve(
+          userId: user,
+          selectedAgentIds: {'b'},
+        );
+        expect(
+          independent.getOrThrow().consideredApprovedTargets.single.clientToken,
+          'token-b',
+        );
+        release.complete();
+        expect(
+          (await first).getOrThrow().consideredApprovedTargets.single.agentId,
+          'a',
+        );
+        expect(
+          (await expanded).getOrThrow().consideredApprovedTargets.map(
+            (t) => t.clientToken,
+          ),
+          ['token-a', 'token-b'],
+        );
+        expect(reads, [
+          ['a'],
+          ['b'],
+        ]);
+        expect(requests, hasLength(1));
+      },
+    );
+
+    test('concurrent users never share a catalog or tokens', () async {
+      when(
+        () => agentsRepository.loadApprovedAgents(
+          userId: any(named: 'userId'),
+          query: any(named: 'query'),
+          includeOnlineStatus: false,
+        ),
+      ).thenAnswer((_) async => Success(batch(1, ['a'], total: 1)));
+      when(
+        () => tokenStore.readMany(
+          userId: any(named: 'userId'),
+          agentIds: any(named: 'agentIds'),
+        ),
+      ).thenAnswer(
+        (invocation) async => {
+          'a': 'token-${invocation.namedArguments[#userId]}',
+        },
+      );
+      final results = await Future.wait([
+        for (final id in ['first', 'second'])
+          resolver.resolve(userId: id, selectedAgentIds: {'a'}),
+      ]);
+      expect(
+        results.map(
+          (r) => r.getOrThrow().consideredApprovedTargets.single.clientToken,
+        ),
+        ['token-first', 'token-second'],
+      );
+      verify(
+        () => agentsRepository.loadApprovedAgents(
+          userId: any(named: 'userId'),
+          query: any(named: 'query'),
+          includeOnlineStatus: false,
+        ),
+      ).called(2);
+    });
+
+    test(
+      'invalidation starts a new lookup while the previous tokens are pending',
+      () async {
+        pages((page) => batch(page, ['a'], total: 1));
+        final started = Completer<void>();
+        final release = Completer<void>();
+        when(
+          () => tokenStore.readMany(
+            userId: user,
+            agentIds: any(named: 'agentIds'),
+          ),
+        ).thenAnswer((_) async {
+          if (started.isCompleted) return {'a': 'new'};
+          started.complete();
+          await release.future;
+          return {'a': 'old'};
+        });
+        final old = resolver.resolve(userId: user);
+        await started.future;
+        resolutionCache.clearAll();
+        final current = resolver.resolve(userId: user);
+        release.complete();
+        expect((await old).exceptionOrNull(), isA<OperationCancelledFailure>());
+        expect(
+          (await current)
+              .getOrThrow()
+              .consideredApprovedTargets
+              .single
+              .clientToken,
+          'new',
+        );
+        expect(requests, hasLength(2));
+        expect(
+          resolutionCache
+              .read(userId: user)!
+              .consideredApprovedTargets
+              .single
+              .clientToken,
+          'new',
+        );
+      },
+    );
+
+    test(
+      'catalog expires even when other selections were resolved later',
+      () async {
+        var now = DateTime.utc(2026);
+        resolutionCache = InMemoryAgentQueryTargetResolutionCache(
+          now: () => now,
+          ttl: () => const Duration(seconds: 5),
+        );
+        resolver = AgentQueryTargetResolverImpl(
+          clientAgentsRepository: agentsRepository,
+          clientTokenReader: tokenStore,
+          resolutionCache: resolutionCache,
+        );
+        pages((page) => batch(page, ['a', 'b'], total: 2));
+        await resolver.resolve(userId: user, selectedAgentIds: {'a'});
+        now = now.add(const Duration(seconds: 4));
+        await resolver.resolve(userId: user, selectedAgentIds: {'b'});
+        expect(requests, hasLength(1));
+        now = now.add(const Duration(seconds: 1));
+        await resolver.resolve(userId: user, selectedAgentIds: {'b'});
+        expect(requests, hasLength(2));
+      },
+    );
+
     test(
       'should resolve all 50 agents when the server limits pages to 20',
       () async {
@@ -402,12 +609,7 @@ void main() {
       final resolution = result.getOrThrow();
       check(resolution.consideredApprovedTargets).isEmpty();
       check(resolution.consideredApprovedAgentCount).equals(0);
-      verify(
-        () => tokenStore.readMany(
-          userId: 'user-1',
-          agentIds: any(named: 'agentIds'),
-        ),
-      ).called(1);
+      verifyZeroInteractions(tokenStore);
     },
   );
 

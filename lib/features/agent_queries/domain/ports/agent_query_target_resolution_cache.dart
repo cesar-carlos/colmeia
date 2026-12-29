@@ -1,3 +1,4 @@
+import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target_resolution.dart';
 
 /// Process-scoped cache of [AgentQueryTargetResolution] keyed by user id and
@@ -9,6 +10,11 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_query_targe
 abstract interface class AgentQueryTargetResolutionCache {
   /// Changes on invalidation of this user or of the entire catalog.
   int generationFor(String userId);
+
+  /// Approved rows without tokens, reusable across selections for the same TTL.
+  List<AgentQueryTarget>? readCatalog(String userId);
+
+  void publishCatalog(String userId, List<AgentQueryTarget> agents);
 
   void publish({
     required String userId,

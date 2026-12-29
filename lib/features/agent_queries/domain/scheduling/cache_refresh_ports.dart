@@ -8,6 +8,9 @@ abstract interface class CacheRefreshLock {
 }
 
 abstract interface class CacheRefreshScheduleRepository {
+  /// Shared revision of the schedule metadata, including other browser tabs.
+  Future<String?> queryIndexRevision(String user);
+
   Future<List<CacheRefreshRecord>> list(String user);
   Future<CacheRefreshRecord?> read(
     String user,

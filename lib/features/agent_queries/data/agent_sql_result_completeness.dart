@@ -26,6 +26,18 @@ abstract final class AgentSqlResultCompleteness {
     return true;
   }
 
+  /// A bounded range can be retried as smaller queries only when it hit
+  /// the cap. Other malformed or inconsistent responses remain failures.
+  static bool reachedRowLimit(AppFailure? failure) {
+    if (failure is! UnknownFailure) return false;
+    final maxRows = failure.context['maxRows'];
+    final received = failure.context['receivedRows'];
+    return maxRows is int &&
+        received is int &&
+        received == failure.context['rowCount'] &&
+        received >= maxRows;
+  }
+
   static AppFailure? failure({
     required int rowCount,
     required int receivedRows,

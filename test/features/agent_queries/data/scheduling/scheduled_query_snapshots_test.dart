@@ -8,6 +8,8 @@ import 'package:colmeia/features/agent_queries/data/repositories/notas_entrada_r
 import 'package:colmeia/features/agent_queries/data/repositories/ranking_produtos_faturamento_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/resumo_produto_venda_lucratividade_mensal_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/resumo_produto_venda_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/data/scheduling/cache_refresh_lock_native.dart';
+import 'package:colmeia/features/agent_queries/data/scheduling/local_cache_refresh_schedule_repository.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_query_snapshots.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_report_refresh_executor.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
@@ -33,6 +35,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart';
+
+import '../facts/memory_agent_query_facts_store.dart';
 
 class _Tokens implements AgentClientTokenReader {
   @override
@@ -85,6 +89,7 @@ void main() {
       agentId: 'agent',
       reportId: 'report',
     );
+    when(() => store.queryIndexRevision(any())).thenAnswer((_) async => null);
     when(() => store.list(any())).thenAnswer((_) async => []);
     when(
       () => queries.executeSql(any(), cancelScope: any(named: 'cancelScope')),
@@ -438,6 +443,180 @@ void main() {
     when(() => store.read('user', 'job', includeSnapshot: false))
         .thenAnswer((_) async => record);
   }
+
+  group('scheduled query index', () {
+    test(
+      'ten identical requests list once but recheck each authorization',
+      () async {
+        await seed();
+        for (var i = 0; i < 10; i++) {
+          expect(
+            (await repository.executeSql(request)).getOrThrow().rows,
+            response.rows,
+          );
+        }
+        verify(() => store.list('user')).called(1);
+        verify(() => presence.reconcile('user', 'agent')).called(10);
+        verify(() => store.read('user', 'job', includeSnapshot: false))
+            .called(10);
+        verifyZeroInteractions(queries);
+      },
+    );
+
+    test(
+      'concurrent misses share one scan and a failed scan can be retried',
+      () async {
+        var calls = 0;
+        when(() => store.list('user')).thenAnswer((_) async {
+          if (++calls == 1) throw const StorageFailure(message: 'not ready');
+          return [];
+        });
+        final failure = await repository.executeSql(request);
+        expect(failure.exceptionOrNull(), isA<StorageFailure>());
+        final results = await Future.wait(
+          List.generate(10, (_) => repository.executeSql(request)),
+        );
+        expect(results.every((result) => result.isSuccess()), isTrue);
+        expect(calls, 2);
+        verifyZeroInteractions(presence);
+      },
+    );
+
+    test(
+      'reads only matching metadata and rechecks generation on every hit',
+      () async {
+        final key = AgentQueriesRequestKey.build(request);
+        final now = DateTime.now();
+        final period = schedule.resolvePeriod(now);
+        final metadata = CacheRefreshRecord(
+          schedule: schedule,
+          revision: 'r',
+          state: CacheRefreshState(lastSuccess: now.toUtc()),
+          queryKeys: [key],
+        );
+        final unrelated = CacheRefreshRecord(
+          schedule: CacheRefreshSchedule(
+            id: 'other',
+            userId: 'user',
+            agentId: 'other',
+            reportId: 'report',
+          ),
+          revision: 'r',
+          state: metadata.state,
+          queryKeys: [key],
+        );
+        when(() => store.list('user'))
+            .thenAnswer((_) async => [unrelated, metadata]);
+        when(() => store.read('user', 'job')).thenAnswer(
+          (_) async => CacheRefreshRecord(
+            schedule: schedule,
+            revision: 'r',
+            state: metadata.state,
+            snapshot: {
+              'complete': true,
+              'periodStart': period.start.toIso8601String(),
+              'periodEnd': period.end.toIso8601String(),
+              'data': {
+                'queries': {
+                  key: {'kind': 'sql', 'rows': response.rows, 'rowCount': 1},
+                },
+              },
+            },
+          ),
+        );
+        when(() => store.read('user', 'job', includeSnapshot: false))
+            .thenAnswer((_) async => metadata);
+        await repository.executeSql(request);
+        await repository.executeSql(
+          request.copyWith(sql: 'SELECT other FROM report'),
+        );
+        await repository.executeSql(request);
+        verify(() => store.list('user')).called(1);
+        verifyNever(() => store.read('user', 'other'));
+        verify(() => store.read('user', 'job')).called(2);
+        verify(() => store.read('user', 'job', includeSnapshot: false))
+            .called(2);
+        verify(() => presence.reconcile('user', 'agent')).called(2);
+      },
+    );
+
+    test('separate stores see publication, edits, removal and logout without another full scan on hits', () async {
+      final memory = MemoryAppCacheStore();
+      final lock = LocalCacheRefreshLock();
+      final writer = LocalCacheRefreshScheduleRepository(memory, lock);
+      final reader = LocalCacheRefreshScheduleRepository(memory, lock);
+      repository = ScheduledQuerySnapshots(
+        queries,
+        reader,
+        presence,
+        () => true,
+      );
+      Future<int> readValue() async {
+        final result = await repository.executeSql(request);
+        return result.getOrThrow().rows.single['value'] as int;
+      }
+
+      Future<void> publish(int value) async {
+        final previous = (await writer.read('user', 'job'))!;
+        final now = DateTime.now();
+        final period = schedule.resolvePeriod(now);
+        expect(
+          await writer.commit(
+            previous,
+            CacheRefreshState(lastSuccess: now.toUtc()),
+            snapshot: {
+              'complete': true,
+              'periodStart': period.start.toIso8601String(),
+              'periodEnd': period.end.toIso8601String(),
+              'data': {
+                'queries': {
+                  AgentQueriesRequestKey.build(request): {
+                    'kind': 'sql',
+                    'rows': [
+                      {'value': value},
+                    ],
+                    'rowCount': 1,
+                  },
+                },
+              },
+            },
+          ),
+          isTrue,
+        );
+      }
+
+      expect(await readValue(), 12);
+      await writer.save(schedule);
+      expect(await readValue(), 12);
+      await publish(42);
+      memory.reads.clear();
+      for (var i = 0; i < 10; i++) {
+        expect(await readValue(), 42);
+      }
+      expect(memory.reads.where((key) => key.endsWith('/index')), hasLength(1));
+      await publish(43);
+      expect(await readValue(), 43);
+      await writer.save(
+        CacheRefreshSchedule(
+          id: 'job',
+          userId: 'user',
+          agentId: 'agent',
+          reportId: 'report',
+          enabled: false,
+        ),
+      );
+      expect(await readValue(), 12);
+      await writer.save(schedule);
+      expect(await readValue(), 43);
+      await writer.remove('user', 'job');
+      expect(await readValue(), 12);
+      await writer.save(schedule);
+      await publish(44);
+      expect(await readValue(), 44);
+      await writer.clearUser('user');
+      expect(await readValue(), 12);
+    });
+  });
 
   group('snapshot authorization errors', () {
     const batch = AgentSqlExecuteBatchRequest(

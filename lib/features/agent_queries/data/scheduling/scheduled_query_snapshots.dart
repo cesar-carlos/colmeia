@@ -26,6 +26,8 @@ class ScheduledQueryCapture {
       runZoned(action, zoneValues: {_key: this});
 }
 
+typedef _QueryIndex = Map<(String, String), List<CacheRefreshRecord>>;
+
 class ScheduledQuerySnapshots implements AgentQueriesRepository {
   ScheduledQuerySnapshots(
     this._delegate,
@@ -37,6 +39,44 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
   final CacheRefreshScheduleRepository _store;
   final CacheRefreshPresence _presence;
   final bool Function() _online;
+
+  // Keep one user revision, including misses. Share the first scan across
+  // simultaneous reads. Presence and publication are still checked per hit.
+  (String, String?)? _indexKey;
+  Future<_QueryIndex>? _index;
+
+  Future<_QueryIndex> _queryIndex(String user) async {
+    final key = (user, await _store.queryIndexRevision(user));
+    if (_indexKey == key) return _index!;
+    _indexKey = key;
+    final loading = _index = _buildIndex(user);
+    try {
+      return await loading;
+    } on Object {
+      if (identical(_index, loading)) {
+        _indexKey = null;
+        _index = null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<_QueryIndex> _buildIndex(String user) async {
+    final index = <(String, String), List<CacheRefreshRecord>>{};
+    for (final record in await _store.list(user)) {
+      final schedule = record.schedule;
+      if (!schedule.enabled || schedule.userId != user) continue;
+      final data = record.snapshot?['data'];
+      final queries = data is Map ? data['queries'] : null;
+      final keys = queries is Map
+          ? queries.keys.whereType<String>()
+          : record.queryKeys;
+      for (final key in keys) {
+        (index[(schedule.agentId, key)] ??= []).add(record);
+      }
+    }
+    return index;
+  }
 
   bool _isCurrent(CacheRefreshRecord record, String user, String agent) {
     final success = record.state.lastSuccess;
@@ -80,10 +120,10 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     String key,
   ) async {
     if (user == null || !_online()) return null;
-    final records = await _store.list(user);
+    final records = (await _queryIndex(user))[(agent, key)];
+    if (records == null) return null;
     for (final record in records) {
       if (!_isCurrent(record, user, agent)) continue;
-      if (record.snapshot == null && !record.queryKeys.contains(key)) continue;
       final loaded = record.snapshot != null
           ? record
           : await _store.read(user, record.schedule.id);
