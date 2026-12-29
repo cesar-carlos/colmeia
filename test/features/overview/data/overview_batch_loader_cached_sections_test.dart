@@ -50,7 +50,11 @@ class _MockDailyRepository extends Mock
 class _MockMonthlyRepository extends Mock
     implements ResumoParcelasMensalRepository {}
 
-class _MockFactsStore extends Mock implements AgentQueryFactsStore {}
+class _MockFactsStore extends Mock implements AgentQueryFactsStore {
+  @override
+  AgentQueryFactWriteGuard get writeGuard =>
+      (_) => true;
+}
 
 class _MockTargetResolver extends Mock implements AgentQueryTargetResolver {}
 

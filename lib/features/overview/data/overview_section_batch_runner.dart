@@ -4,6 +4,7 @@ import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_read_only_batch_options.dart';
+import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_prefetch.dart';
 import 'package:colmeia/features/agent_queries/data/models/resumo_parcelas_dia_semana_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/models/resumo_parcelas_dia_semana_usuario_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/models/resumo_parcelas_mensal_row_model.dart';
@@ -56,6 +57,8 @@ final class OverviewSectionBatchRunner {
   final int _sqlTimeoutMs;
   final int _maxRows;
   final AgentQueryTransportPolicy _transportPolicy;
+
+  AgentQueryFactsPrefetch? beginFactsLoad() => _factsPersister?.beginLoad();
 
   Future<OverviewBatchTargetResult> loadForTarget({
     required String userId,
@@ -120,8 +123,8 @@ final class OverviewSectionBatchRunner {
       mensalFilter: mensalFilter,
       dailyTotalFilter: dailyTotalFilter,
       indexes: batch.indexes,
-      monthlyRows: mapped.monthlyRows,
-      dailyRows: mapped.dailyRows,
+      result: mapped,
+      cancelScope: cancelScope,
       cachePolicy: cachePolicy,
       factsPersistedAgentIds: factsPersistedAgentIds,
     );
@@ -134,13 +137,13 @@ final class OverviewSectionBatchRunner {
     required ResumoParcelasMensalFilter mensalFilter,
     required ResumoTotalDiarioVendasFilter dailyTotalFilter,
     required OverviewSectionBatchCommandIndexes indexes,
-    required List<ResumoParcelasMensalRow> monthlyRows,
-    required List<ResumoTotalDiarioVendasRow> dailyRows,
+    required OverviewBatchTargetResult result,
+    required AgentQueriesCancelScope? cancelScope,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
     Set<String>? factsPersistedAgentIds,
   }) async {
     final persister = _factsPersister;
-    if (persister == null) {
+    if (persister == null || (cancelScope?.isCancelled ?? false)) {
       return;
     }
     // Cached repositories already persist their own misses. Only the SQL
@@ -148,16 +151,15 @@ final class OverviewSectionBatchRunner {
     await persister.persistRows(
       userId: userId,
       agentId: target.agentId,
-      daily: indexes.daily == null
+      daily: indexes.daily == null || result.dailyFailure != null
           ? null
-          : (filter: dailyTotalFilter, rows: dailyRows),
-      monthly: indexes.monthly == null
+          : (filter: dailyTotalFilter, rows: result.dailyRows),
+      monthly: indexes.monthly == null || result.monthlyFailure != null
           ? null
-          : (filter: mensalFilter, rows: monthlyRows),
+          : (filter: mensalFilter, rows: result.monthlyRows),
       cachePolicy: cachePolicy,
     );
-    if (cachePolicy != AgentQueryLoadPolicy.forceRefresh &&
-        (dailyRows.isNotEmpty || monthlyRows.isNotEmpty)) {
+    if (result.dailyRows.isNotEmpty || result.monthlyRows.isNotEmpty) {
       factsPersistedAgentIds?.add(target.agentId);
     }
   }

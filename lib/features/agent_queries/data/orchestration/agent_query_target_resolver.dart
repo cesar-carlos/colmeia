@@ -32,7 +32,6 @@ class AgentQueryTargetResolverImpl
   final AgentClientTokenReader _clientTokenReader;
   final AgentQueryTargetResolutionCache _resolutionCache;
   final AgentSqlExecutionEligibilityPolicy _presencePolicy;
-  final Map<String, int> _generations = {};
 
   @override
   Future<AppResult<AgentQueryTargetResolution>> resolve({
@@ -40,7 +39,7 @@ class AgentQueryTargetResolverImpl
     Set<String>? selectedAgentIds,
   }) async {
     final stopwatch = Stopwatch()..start();
-    final generation = _generations[userId] ?? 0;
+    final generation = _resolutionCache.generationFor(userId);
     final normalizedSelectedIds = _normalizeSelectedIds(selectedAgentIds);
     if (normalizedSelectedIds != null && normalizedSelectedIds.isEmpty) {
       return const Success<AgentQueryTargetResolution, AppFailure>(
@@ -71,7 +70,7 @@ class AgentQueryTargetResolverImpl
     }
 
     final baseResult = await _resolveAllApprovedTargets(userId: userId);
-    if ((_generations[userId] ?? 0) != generation) {
+    if (_resolutionCache.generationFor(userId) != generation) {
       return const Failure(OperationCancelledFailure());
     }
     final base = baseResult.getOrNull();
@@ -110,7 +109,7 @@ class AgentQueryTargetResolverImpl
     >
   >
   _resolveAllApprovedTargets({required String userId}) async {
-    final generation = _generations[userId] ?? 0;
+    final generation = _resolutionCache.generationFor(userId);
     final cached = _resolutionCache.read(userId: userId);
     if (cached != null) {
       return Success<
@@ -125,7 +124,7 @@ class AgentQueryTargetResolverImpl
       query: const PaginatedQuery(pageSize: kClientAgentsListPageSize),
       includeOnlineStatus: false,
     );
-    if ((_generations[userId] ?? 0) != generation) {
+    if (_resolutionCache.generationFor(userId) != generation) {
       return const Failure(OperationCancelledFailure());
     }
     final approvedAgents = approvedAgentsResult.getOrNull()?.items;
@@ -159,7 +158,7 @@ class AgentQueryTargetResolverImpl
       _clientAgentsRepository.loadOnlineAgentIds(userId: userId),
     ]);
     final tokensByAgentId = parallel[0]! as Map<String, String>;
-    if ((_generations[userId] ?? 0) != generation) {
+    if (_resolutionCache.generationFor(userId) != generation) {
       return const Failure(OperationCancelledFailure());
     }
     final onlineIds = parallel[1] as Set<String>?;
@@ -344,7 +343,6 @@ class AgentQueryTargetResolverImpl
 
   @override
   void invalidate({required String userId}) {
-    _generations[userId] = (_generations[userId] ?? 0) + 1;
     _resolutionCache.invalidate(userId: userId);
   }
 }

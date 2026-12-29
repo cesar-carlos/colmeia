@@ -2,6 +2,7 @@ import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/core/network/auth_session_events.dart';
 import 'package:colmeia/core/pwa/pwa_platform.dart';
+import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
 import 'package:colmeia/features/auth/application/auth_login_preferences_service.dart';
 import 'package:colmeia/features/auth/application/auth_registration_preferences_service.dart';
 import 'package:colmeia/features/auth/application/usecases/change_password_use_case.dart';
@@ -51,6 +52,11 @@ void registerInjectorAuth(GetIt getIt) {
         offlineSessionAllowed: (user) async => getIt<PwaPlatform>().online
             ? null
             : getIt<PwaPackageService>().canRestoreOffline(user),
+        beforeCacheClear: () async {
+          if (getIt.isRegistered<AgentQueryFactsStore>()) {
+            await getIt<AgentQueryFactsStore>().invalidatePendingWrites();
+          }
+        },
         beforeLocalLogout: (user) async {
           getIt<PwaPlatform>().broadcastLogout();
           await getIt<PwaPackageService>().clearUser(user);

@@ -25,6 +25,28 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   final int _maxEntriesPerUser;
   Future<void> _mutationTail = Future<void>.value();
 
+  _Invalidation _current = _Invalidation();
+
+  @override
+  AgentQueryFactWriteGuard get writeGuard => _current.allows;
+
+  void _invalidate(bool Function(String) matches) {
+    final next = _Invalidation();
+    _current
+      ..matches = matches
+      ..next = next;
+    _current = next;
+  }
+
+  @override
+  Future<void> invalidatePendingWrites() {
+    // Every earlier guard stops here, including loads from the old session.
+    _current.matches = (_) => true;
+    _current = _Invalidation();
+    _revision++;
+    return _mutationTail;
+  }
+
   int _revision = 0;
   int _pendingMutations = 0;
 
@@ -141,10 +163,26 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   Future<void> writePayloads(
     List<AgentQueryFactWrite> writes, {
     Set<String> removeKeys = const {},
+    AgentQueryFactWriteGuard? guard,
+    bool refresh = false,
   }) {
-    if (writes.isEmpty && removeKeys.isEmpty) return Future<void>.value();
-    final removals = Set<String>.of(removeKeys);
-    final pending = List<AgentQueryFactWrite>.of(writes, growable: false);
+    final removals = <String>{
+      for (final key in removeKeys)
+        if (guard == null || guard(key)) key,
+    };
+    final pending = <AgentQueryFactWrite>[
+      for (final write in writes)
+        if (guard == null || guard(write.storageKey)) write,
+    ];
+    if (pending.isEmpty && removals.isEmpty) return Future<void>.value();
+    if (refresh || removals.isNotEmpty) {
+      final replaced = {
+        ...removals,
+        if (refresh)
+          for (final write in pending) write.storageKey,
+      };
+      _invalidate(replaced.contains);
+    }
     return _mutate(() async {
       final writtenByUser = <String, List<String>>{};
       final removedByUser = <String, Set<String>>{};
@@ -187,8 +225,10 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   }
 
   @override
-  Future<void> removeKey(String storageKey) =>
-      _mutate(() => _removeKey(storageKey));
+  Future<void> removeKey(String storageKey) {
+    _invalidate((key) => key == storageKey);
+    return _mutate(() => _removeKey(storageKey));
+  }
 
   Future<void> _removeKey(String storageKey) async {
     await _cacheStore.removeString(storageKey);
@@ -203,32 +243,39 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   }
 
   @override
-  Future<void> removeMatching(String keyPrefix) => _mutate(() async {
-    await _cacheStore.removeKeysWithPrefix(keyPrefix);
-    final userId = _userIdFromStorageKey(keyPrefix);
-    if (userId != null) {
-      await _removeFromLruIndex(
-        userId: userId,
-        matches: (key) => key.startsWith(keyPrefix),
-      );
-    }
-  });
+  Future<void> removeMatching(String keyPrefix) {
+    _invalidate((key) => key.startsWith(keyPrefix));
+    return _mutate(() async {
+      await _cacheStore.removeKeysWithPrefix(keyPrefix);
+      final userId = _userIdFromStorageKey(keyPrefix);
+      if (userId != null) {
+        await _removeFromLruIndex(
+          userId: userId,
+          matches: (key) => key.startsWith(keyPrefix),
+        );
+      }
+    });
+  }
 
   @override
   Future<void> removeMatchingFactKind({
     required String userId,
     required AgentQueryFactKind factKind,
-  }) => _mutate(() async {
+  }) {
+    final prefix = AgentQueryFactsKeyPrefix.forUser(userId);
     bool matches(String key) => AgentQueryFactsKeyPrefix.matchesFactKind(
       storageKey: key,
       factKind: factKind,
     );
-    await _cacheStore.removeKeysWhere(
-      prefix: AgentQueryFactsKeyPrefix.forUser(userId),
-      predicate: matches,
-    );
-    await _removeFromLruIndex(userId: userId, matches: matches);
-  });
+    _invalidate((key) => key.startsWith(prefix) && matches(key));
+    return _mutate(() async {
+      await _cacheStore.removeKeysWhere(
+        prefix: prefix,
+        predicate: matches,
+      );
+      await _removeFromLruIndex(userId: userId, matches: matches);
+    });
+  }
 
   Future<void> _recordWritesAndEvict(
     String userId,
@@ -301,5 +348,19 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
       return null;
     }
     return rest.substring(0, colonIndex);
+  }
+}
+
+/// The store holds only the latest node. Outstanding loads retain the
+/// intervening invalidations, with no permanent history per storage key.
+final class _Invalidation {
+  bool Function(String)? matches;
+  _Invalidation? next;
+
+  bool allows(String key) {
+    for (_Invalidation? node = this; node != null; node = node.next) {
+      if (node.matches?.call(key) ?? false) return false;
+    }
+    return true;
   }
 }

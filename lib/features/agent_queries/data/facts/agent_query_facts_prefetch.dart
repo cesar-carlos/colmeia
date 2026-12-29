@@ -5,7 +5,18 @@ import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_st
 /// Single-use payloads shared by a cache probe and the repositories it selects.
 /// A zone keeps concurrent loads separate across the use-case boundary.
 final class AgentQueryFactsPrefetch {
-  AgentQueryFactsPrefetch(this._store);
+  AgentQueryFactsPrefetch(this._store) : _guard = _store.writeGuard;
+
+  final AgentQueryFactWriteGuard _guard;
+
+  /// Preserve the original load boundary across SQL batches, cached use
+  /// cases and delayed backfill, even when no payloads were prefetched.
+  static AgentQueryFactWriteGuard guardFor(AgentQueryFactsStore store) {
+    final scope = Zone.current[_zoneKey] as AgentQueryFactsPrefetch?;
+    return scope != null && identical(scope._store, store)
+        ? scope._guard
+        : store.writeGuard;
+  }
 
   static final _zoneKey = Object();
   final AgentQueryFactsStore _store;
@@ -29,7 +40,7 @@ final class AgentQueryFactsPrefetch {
     AgentQueryFactsPrefetch? prefetch,
     Future<T> Function() load,
   ) {
-    if (prefetch == null || prefetch._payloads.isEmpty) return load();
+    if (prefetch == null) return load();
     return runZoned(load, zoneValues: {_zoneKey: prefetch});
   }
 

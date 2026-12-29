@@ -30,6 +30,7 @@ final class OverviewCachedFactsWarmthChecker {
     required List<AgentQueryTarget> targets,
     required ResumoTotalDiarioVendasFilter dailyFilter,
     required ResumoParcelasMensalFilter monthlyFilter,
+    AgentQueryFactsPrefetch? load,
     OverviewSectionRequest sectionRequest = OverviewSectionRequest.full,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
   }) async {
@@ -59,7 +60,7 @@ final class OverviewCachedFactsWarmthChecker {
               )
               .closedBucketIds
         : const <String>[];
-    final prefetch = AgentQueryFactsPrefetch(_factsStore);
+    final prefetch = load ?? AgentQueryFactsPrefetch(_factsStore);
 
     for (final target in targets) {
       for (final bucketId in dailyBuckets) {

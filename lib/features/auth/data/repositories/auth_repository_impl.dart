@@ -22,10 +22,12 @@ class AuthRepositoryImpl implements AuthRepository {
     AuthSessionEvents? sessionEvents,
     this._offlineSessionAllowed,
     this.beforeLocalLogout,
+    this.beforeCacheClear,
   }) : _sessionEvents = sessionEvents ?? AuthSessionEvents();
 
   final Future<bool?> Function(String userId)? _offlineSessionAllowed;
   final Future<void> Function(String userId)? beforeLocalLogout;
+  final Future<void> Function()? beforeCacheClear;
 
   final AuthLocalDataSource _localDataSource;
   final AuthRemoteDataSource _remoteDataSource;
@@ -537,7 +539,11 @@ class AuthRepositoryImpl implements AuthRepository {
           }
         }
         await _localDataSource.clearSession();
-        await _appCacheStore.clearAll();
+        try {
+          await beforeCacheClear?.call();
+        } finally {
+          await _appCacheStore.clearAll();
+        }
       });
     } finally {
       // Revoke the captured credentials even if local cleanup failed. A late

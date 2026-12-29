@@ -46,7 +46,11 @@ class _MockLoadWeekday extends Mock
 class _MockLoadLucratividade extends Mock
     implements LoadResumoProdutoVendaLucratividadeUseCase {}
 
-class _MockFactsStore extends Mock implements AgentQueryFactsStore {}
+class _MockFactsStore extends Mock implements AgentQueryFactsStore {
+  @override
+  AgentQueryFactWriteGuard get writeGuard =>
+      (_) => true;
+}
 
 void main() {
   late _MockTargetResolver targetResolver;

@@ -7,6 +7,9 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_query_targe
 /// surfaces such as sales agent pickers and overview can reuse the same
 /// snapshot without re-paginating approved agents.
 abstract interface class AgentQueryTargetResolutionCache {
+  /// Changes on invalidation of this user or of the entire catalog.
+  int generationFor(String userId);
+
   void publish({
     required String userId,
     required AgentQueryTargetResolution resolution,

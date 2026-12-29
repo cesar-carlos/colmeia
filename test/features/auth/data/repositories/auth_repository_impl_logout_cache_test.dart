@@ -1,5 +1,6 @@
 import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/network/auth_session_events.dart';
+import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/auth/data/datasources/auth_local_datasource.dart';
 import 'package:colmeia/features/auth/data/datasources/auth_remote_datasource.dart';
 import 'package:colmeia/features/auth/data/models/auth_session_model.dart';
@@ -7,6 +8,8 @@ import 'package:colmeia/features/auth/data/repositories/auth_repository_impl.dar
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+
+import '../../../agent_queries/data/facts/memory_agent_query_facts_store.dart';
 
 class _MockAuthLocalDataSource extends Mock implements AuthLocalDataSource {}
 
@@ -37,6 +40,35 @@ void main() {
   tearDown(() async {
     await sessionEvents.dispose();
   });
+
+  test(
+    'logout drains queued facts and rejects late writes even without a session',
+    () async {
+      final memory = MemoryAppCacheStore();
+      final facts = HiveAgentQueryFactsStore(memory);
+      final guard = facts.writeGuard;
+      final repo = AuthRepositoryImpl(
+        localDataSource: local,
+        remoteDataSource: remote,
+        appCacheStore: memory,
+        sessionEvents: sessionEvents,
+        beforeCacheClear: facts.invalidatePendingWrites,
+      );
+      when(() => local.readSession()).thenAnswer((_) async => null);
+      when(() => local.clearSession()).thenAnswer((_) async {});
+      final queued = facts.writePayloads([
+        for (var i = 0; i < 20; i++)
+          (storageKey: 'key-$i', payload: [i], schemaVersion: 1),
+      ]);
+      expect((await repo.logout()).isSuccess(), isTrue);
+      await queued;
+      await facts.writePayloads([
+        (storageKey: 'late', payload: [1], schemaVersion: 1),
+      ], guard: guard);
+      expect(await memory.getString('key-19'), isNull);
+      expect(await memory.getString('late'), isNull);
+    },
+  );
 
   test(
     'logout should clear app cache after local session is cleared',

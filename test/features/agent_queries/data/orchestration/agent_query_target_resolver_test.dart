@@ -223,9 +223,9 @@ void main() {
     );
   });
 
-  for (final invalidatedUser in ['user-1', 'other']) {
+  for (final invalidation in ['resolver', 'cache', 'clearAll', 'other']) {
     test(
-      'in-flight token resolution respects invalidation of $invalidatedUser',
+      'in-flight token resolution respects invalidation via $invalidation',
       () async {
         when(
           () => agentsRepository.loadApprovedAgents(
@@ -252,17 +252,31 @@ void main() {
             agentIds: any(named: 'agentIds'),
           ),
         ).thenAnswer((_) {
-          started.complete();
+          if (!started.isCompleted) started.complete();
           return tokens.future;
         });
         final pending = resolver.resolve(userId: 'user-1');
         await started.future;
-        resolver.invalidate(userId: invalidatedUser);
+        switch (invalidation) {
+          case 'resolver':
+            resolver.invalidate(userId: 'user-1');
+          case 'cache':
+            resolutionCache.invalidate(userId: 'user-1');
+          case 'clearAll':
+            resolutionCache.clearAll();
+          case 'other':
+            resolutionCache.invalidate(userId: 'other');
+        }
         tokens.complete({'agent-a': 'token-a'});
         final result = await pending;
-        if (invalidatedUser == 'user-1') {
+        if (invalidation != 'other') {
           expect(result.exceptionOrNull(), isA<OperationCancelledFailure>());
           expect(resolutionCache.read(userId: 'user-1'), isNull);
+          expect(
+            (await resolver.resolve(userId: 'user-1')).isSuccess(),
+            isTrue,
+          );
+          expect(resolutionCache.read(userId: 'user-1'), isNotNull);
         } else {
           expect(result.isSuccess(), isTrue);
           expect(resolutionCache.read(userId: 'user-1'), isNotNull);

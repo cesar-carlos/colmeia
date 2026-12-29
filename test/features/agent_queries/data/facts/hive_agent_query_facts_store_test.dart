@@ -393,6 +393,76 @@ void main() {
       );
     });
 
+    test(
+      'direct removals reject only affected keys from a pending batch',
+      () async {
+        final store = memoryAgentQueryFactsStore();
+        final first = AgentQueryFactsKeyPrefix.forUser('first');
+        final other = AgentQueryFactsKeyPrefix.forUser('other');
+        final guard = store.writeGuard;
+        final blocked = [
+          '${first}a:dailySales:1',
+          '${first}b:monthlyParcels:1',
+          '${first}c:monthlyParcels:1',
+        ];
+        final allowed = [
+          '${first}a:monthlyParcels:1',
+          '${first}c:monthlyParcels:2',
+          '${other}a:dailySales:1',
+        ];
+
+        await store.removeMatchingFactKind(
+          userId: 'first',
+          factKind: AgentQueryFactKind.dailySales,
+        );
+        await store.removeMatching('${first}b:');
+        final removal = store.removeKey(blocked.last);
+        final late = store.writePayloads([
+          for (final key in [...blocked, ...allowed])
+            (storageKey: key, payload: [1], schemaVersion: 1),
+        ], guard: guard);
+        await Future.wait([removal, late]);
+
+        for (final key in blocked) {
+          expect(await store.readPayload(storageKey: key), isNull, reason: key);
+        }
+        for (final key in allowed) {
+          expect(await store.readPayload(storageKey: key), [1], reason: key);
+        }
+      },
+    );
+
+    test(
+      'refresh protects new values and empty buckets from a late result',
+      () async {
+        final store = memoryAgentQueryFactsStore();
+        final prefix = AgentQueryFactsKeyPrefix.forUser('first');
+        final fresh = '${prefix}a:dailySales:1';
+        final empty = '${prefix}a:dailySales:2';
+        final other = '${prefix}b:dailySales:1';
+        final guard = store.writeGuard;
+        await store.writePayloads(
+          [
+            (storageKey: fresh, payload: [2], schemaVersion: 1),
+          ],
+          removeKeys: {empty},
+          refresh: true,
+        );
+        await store.writePayloads(
+          [
+            (storageKey: empty, payload: [1], schemaVersion: 1),
+            (storageKey: other, payload: [1], schemaVersion: 1),
+          ],
+          removeKeys: {fresh},
+          guard: guard,
+          refresh: true,
+        );
+        expect(await store.readPayload(storageKey: fresh), [2]);
+        expect(await store.readPayload(storageKey: empty), isNull);
+        expect(await store.readPayload(storageKey: other), [1]);
+      },
+    );
+
     test('removeMatchingFactKind deletes only matching fact kind', () async {
       final memory = MemoryAppCacheStore();
       final store = HiveAgentQueryFactsStore(memory);

@@ -100,7 +100,10 @@ Facts keys include a `cacheScopeId` derived from filter dimensions (not calendar
 
 Entries written before `cacheScopeId` was added remain in the local cache until user-wide eviction (`removeMatching` with the user prefix), logout `clearAll`, or manual support action. They are not read after the key shape change.
 
-Overview `forceRefresh` calls `AgentQueryFactsStore.removeMatching` for the user prefix before load, and skips background prefetch for that request so stale closed buckets are not repopulated from an in-flight prefetch.
+Overview `forceRefresh` skips background prefetch and updates only closed
+buckets of successful SQL sections for each requested agent and filter.
+Empty successful buckets evict old values. Failed or omitted sections, open
+periods and partial months retain their existing entries.
 
 Invalid JSON or empty payload on read evicts the key (same as stale schema version).
 

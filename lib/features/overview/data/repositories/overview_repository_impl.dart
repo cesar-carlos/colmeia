@@ -4,7 +4,7 @@ import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/features/agent_queries/application/sync/agent_query_facts_prefetch_coordinator.dart';
-import 'package:colmeia/features/agent_queries/domain/cache/agent_query_fact_kind.dart';
+import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_prefetch.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_dia_semana_filter.dart';
@@ -144,13 +144,18 @@ class OverviewRepositoryImpl implements OverviewRepository {
     final needsMonthly = sections.contains(
       OverviewProgressiveSection.monthlyParcels,
     );
-    if (policy == OverviewLoadPolicy.forceRefresh) {
-      await _invalidateOverviewCachedFacts(
-        userId: userId,
-        daily: needsDaily,
-        monthly: needsMonthly,
-      );
-    }
+    // The coordinator loads both series. Selective loads and forced SQL
+    // refreshes must not schedule another request for the same data.
+    final shouldPrefetch =
+        policy == OverviewLoadPolicy.defaultLoad &&
+        !sectionRequest.restrictToReferencePeriod &&
+        needsDaily &&
+        needsMonthly &&
+        _factsPrefetchCoordinator != null;
+    final factsStore = _factsStore;
+    final backfill = shouldPrefetch && factsStore != null
+        ? AgentQueryFactsPrefetch(factsStore)
+        : null;
 
     try {
       await for (final loadResult in _batchLoader.loadProgressively(
@@ -352,12 +357,9 @@ class OverviewRepositoryImpl implements OverviewRepository {
             batchResults: batchResults,
             period: period,
           );
-          // The coordinator always loads both series. Do not expand a
-          // selective request into a full background refresh.
-          if (!sectionRequest.restrictToReferencePeriod &&
-              needsDaily &&
-              needsMonthly) {
+          if (shouldPrefetch) {
             _scheduleFactsPrefetch(
+              backfill: backfill,
               userId: userId,
               targets: loaded.plan.plannedTargets,
               dailyFilter: dailyTotalFilter,
@@ -405,30 +407,8 @@ class OverviewRepositoryImpl implements OverviewRepository {
     }
   }
 
-  Future<void> _invalidateOverviewCachedFacts({
-    required String userId,
-    required bool daily,
-    required bool monthly,
-  }) async {
-    final factsStore = _factsStore;
-    if (factsStore == null) {
-      return;
-    }
-    await Future.wait([
-      if (daily)
-        factsStore.removeMatchingFactKind(
-          userId: userId,
-          factKind: AgentQueryFactKind.dailySales,
-        ),
-      if (monthly)
-        factsStore.removeMatchingFactKind(
-          userId: userId,
-          factKind: AgentQueryFactKind.monthlyParcels,
-        ),
-    ]);
-  }
-
   void _scheduleFactsPrefetch({
+    required AgentQueryFactsPrefetch? backfill,
     required String userId,
     required List<AgentQueryTarget> targets,
     required ResumoTotalDiarioVendasFilter dailyFilter,
@@ -446,15 +426,18 @@ class OverviewRepositoryImpl implements OverviewRepository {
       return;
     }
     unawaited(
-      coordinator.prefetchForPlannedTargets(
-        userId: userId,
-        targets: targets,
-        dailyFilter: dailyFilter,
-        monthlyFilter: monthlyFilter,
-        hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
-        bridgeTimeoutMs: bridgeTimeoutMs,
-        cancelScope: cancelScope,
-        skipAgentIds: skipAgentIds,
+      AgentQueryFactsPrefetch.run(
+        backfill,
+        () => coordinator.prefetchForPlannedTargets(
+          userId: userId,
+          targets: targets,
+          dailyFilter: dailyFilter,
+          monthlyFilter: monthlyFilter,
+          hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
+          bridgeTimeoutMs: bridgeTimeoutMs,
+          cancelScope: cancelScope,
+          skipAgentIds: skipAgentIds,
+        ),
       ),
     );
   }

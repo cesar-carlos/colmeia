@@ -262,6 +262,10 @@ void registerInjectorAgentQueries(GetIt getIt) {
       if (getIt.isRegistered<AgentQueryTargetResolutionCache>()) {
         getIt<AgentQueryTargetResolutionCache>().clearAll();
       }
+      if (getIt.isRegistered<AgentQueryFactsStore>() &&
+          getIt.isRegistered<AppCacheStore>()) {
+        unawaited(getIt<AgentQueryFactsStore>().invalidatePendingWrites());
+      }
     });
   }
   getIt.registerLazySingleton<AgentQueryFactsPrefetchCoordinator>(

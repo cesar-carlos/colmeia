@@ -102,7 +102,7 @@ void main() {
     expect(memory.writes, hasLength(2));
   });
 
-  test('should skip daily facts when policy is forceRefresh', () async {
+  test('should replace closed daily facts on forceRefresh', () async {
     await persister.persistRows(
       userId: 'user-1',
       agentId: 'agent-1',
@@ -124,38 +124,44 @@ void main() {
       cachePolicy: AgentQueryLoadPolicy.forceRefresh,
     );
 
-    expect(memory.writes, isEmpty);
+    expect(memory.writes, [endsWith(':2026-04-07'), endsWith('__lru_v1')]);
   });
 
-  test(
-    'monthly facts exclude both partial boundaries of a custom range',
-    () async {
-      await persister.persistRows(
-        userId: 'user-1',
-        agentId: 'agent-1',
-        monthly: (
-          filter: ResumoParcelasMensalFilter(
-            dataVendaInicio: DateTime(2026, 1, 20),
-            dataVendaFim: DateTime(2026, 3, 10),
+  for (final policy in [
+    AgentQueryLoadPolicy.defaultLoad,
+    AgentQueryLoadPolicy.forceRefresh,
+  ]) {
+    test(
+      'monthly facts exclude both partial boundaries of a custom range ($policy)',
+      () async {
+        await persister.persistRows(
+          cachePolicy: policy,
+          userId: 'user-1',
+          agentId: 'agent-1',
+          monthly: (
+            filter: ResumoParcelasMensalFilter(
+              dataVendaInicio: DateTime(2026, 1, 20),
+              dataVendaFim: DateTime(2026, 3, 10),
+            ),
+            rows: [
+              for (final month in [1, 2, 3])
+                ResumoParcelasMensalRow(
+                  codEmpresa: 1,
+                  codFilial: 1,
+                  ano: 2026,
+                  mes: month,
+                  anoMes: '2026/0$month',
+                  qtdVendas: 1,
+                  valorParcela: 10,
+                ),
+            ],
           ),
-          rows: [
-            for (final month in [1, 2, 3])
-              ResumoParcelasMensalRow(
-                codEmpresa: 1,
-                codFilial: 1,
-                ano: 2026,
-                mes: month,
-                anoMes: '2026/0$month',
-                qtdVendas: 1,
-                valorParcela: 10,
-              ),
-          ],
-        ),
-      );
-      final writes = memory.writes.where((key) => !key.endsWith('__lru_v1'));
-      expect(writes.single, endsWith(':2026-02'));
-    },
-  );
+        );
+        final writes = memory.writes.where((key) => !key.endsWith('__lru_v1'));
+        expect(writes.single, endsWith(':2026-02'));
+      },
+    );
+  }
 
   test('should write closed month buckets', () async {
     final filter = ResumoParcelasMensalFilter(

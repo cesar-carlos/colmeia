@@ -1,5 +1,6 @@
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_parcelas_mensal_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_total_diario_vendas_cache_strategy.dart';
+import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_prefetch.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/consolidation_catalog.dart';
@@ -24,6 +25,8 @@ final class OverviewBatchFactsPersister {
   final ResumoParcelasMensalCacheStrategy _monthlyStrategy;
   final DateTime Function() _clock;
 
+  AgentQueryFactsPrefetch beginLoad() => AgentQueryFactsPrefetch(_factsStore);
+
   Future<void> persistRows({
     required String userId,
     required String agentId,
@@ -36,7 +39,9 @@ final class OverviewBatchFactsPersister {
     monthly,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
   }) async {
-    if (cachePolicy == AgentQueryLoadPolicy.forceRefresh) return;
+    if (cachePolicy == AgentQueryLoadPolicy.networkOnly) return;
+    final refresh = cachePolicy == AgentQueryLoadPolicy.forceRefresh;
+    final removals = <String>{};
     final clock = _clock();
     final writes = <AgentQueryFactWrite>[];
 
@@ -45,7 +50,7 @@ final class OverviewBatchFactsPersister {
       Filter filter,
       List<Row> rows,
     ) {
-      if (rows.isEmpty ||
+      if ((!refresh && rows.isEmpty) ||
           !ConsolidationCatalog.mayPersist(
             factKind: strategy.factKind,
             writer: strategy.queryKey,
@@ -64,14 +69,19 @@ final class OverviewBatchFactsPersister {
           bucketId: bucketId,
           rangeFilter: filter,
         );
-        if (bucketRows.isEmpty) continue;
+        if (bucketRows.isEmpty && !refresh) continue;
+        final key = strategy.storageKey(
+          userId: userId,
+          agentId: agentId,
+          bucketId: bucketId,
+          rangeFilter: filter,
+        );
+        if (bucketRows.isEmpty) {
+          removals.add(key);
+          continue;
+        }
         writes.add((
-          storageKey: strategy.storageKey(
-            userId: userId,
-            agentId: agentId,
-            bucketId: bucketId,
-            rangeFilter: filter,
-          ),
+          storageKey: key,
           payload: strategy.encodePayload(bucketRows),
           schemaVersion: strategy.schemaVersion,
         ));
@@ -82,6 +92,12 @@ final class OverviewBatchFactsPersister {
     if (monthly != null) {
       collect(_monthlyStrategy, monthly.filter, monthly.rows);
     }
-    if (writes.isNotEmpty) await _factsStore.writePayloads(writes);
+    if (writes.isEmpty && removals.isEmpty) return;
+    await _factsStore.writePayloads(
+      writes,
+      removeKeys: removals,
+      guard: AgentQueryFactsPrefetch.guardFor(_factsStore),
+      refresh: refresh,
+    );
   }
 }

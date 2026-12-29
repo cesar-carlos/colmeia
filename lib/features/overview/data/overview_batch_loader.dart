@@ -159,6 +159,7 @@ class OverviewBatchLoader {
     bool phasedBatchPerTarget = false,
     OverviewSectionRequest sectionRequest = OverviewSectionRequest.full,
   }) async* {
+    final factsLoad = _sectionBatchRunner.beginFactsLoad();
     late final AgentQueryTargetResolution resolution;
     if (preResolvedResolution != null) {
       resolution = preResolvedResolution;
@@ -201,6 +202,7 @@ class OverviewBatchLoader {
         factsWarmthChecker != null;
     final prefetchedFacts = shouldProbeFacts
         ? await factsWarmthChecker.prefetchDailyMonthlyFacts(
+            load: factsLoad,
             sectionRequest: sectionRequest,
             userId: userId,
             targets: plan.plannedTargets,
@@ -228,6 +230,7 @@ class OverviewBatchLoader {
         mensalFilter: mensalFilter,
         weekdayFilter: weekdayFilter,
         dailyTotalFilter: dailyTotalFilter,
+        prefetchedFacts: factsLoad,
         skipCachedSectionUseCases: true,
         sectionRequest: sectionRequest,
         cancelScope: cancelScope,
@@ -248,7 +251,7 @@ class OverviewBatchLoader {
         weekdayFilter: weekdayFilter,
         dailyTotalFilter: dailyTotalFilter,
         omitCachedSectionsFromSqlBatch: omitCachedSectionsFromSqlBatch,
-        prefetchedFacts: prefetchedFacts,
+        prefetchedFacts: prefetchedFacts ?? factsLoad,
         skipCachedSectionUseCases: !useCachedSectionUseCases,
         cancelScope: cancelScope,
         cachePolicy: cachePolicy,
@@ -259,7 +262,7 @@ class OverviewBatchLoader {
     }
 
     yield* _loadPhasedBatchPerTarget(
-      prefetchedFacts: prefetchedFacts,
+      prefetchedFacts: prefetchedFacts ?? factsLoad,
       userId: userId,
       resolution: resolution,
       plan: plan,
@@ -695,8 +698,8 @@ class OverviewBatchLoader {
       mensalFilter: mensalFilter,
       dailyTotalFilter: dailyTotalFilter,
       indexes: batch.indexes,
-      monthlyRows: merged.monthlyRows,
-      dailyRows: merged.dailyRows,
+      result: merged,
+      cancelScope: cancelScope,
       cachePolicy: cachePolicy,
       factsPersistedAgentIds: factsPersistedAgentIds,
     );

@@ -67,7 +67,6 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
   final DateTime Function() _clock;
   final int _bucketLoadConcurrency;
   final bool _useExecuteBatchForBuckets;
-  int _cacheGeneration = 0;
 
   AgentQueryCacheStrategy<Filter, Row> get strategy => _strategy;
 
@@ -87,7 +86,6 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     bool? hubConnectedFromApprovedCatalogRow,
     AgentQueriesCancelScope? cancelScope,
   }) async {
-    final cacheGeneration = _cacheGeneration;
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
@@ -109,6 +107,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
           : result;
     }
 
+    final guard = AgentQueryFactsPrefetch.guardFor(_factsStore);
     final plan = _strategy.planBuckets(
       filter: filter,
       clock: _clock(),
@@ -207,9 +206,13 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       return const Failure(OperationCancelledFailure());
     }
 
-    if ((writes.isNotEmpty || removals.isNotEmpty) &&
-        _canPersist(cacheGeneration, cancelScope)) {
-      await _factsStore.writePayloads(writes, removeKeys: removals);
+    if (writes.isNotEmpty || removals.isNotEmpty) {
+      await _factsStore.writePayloads(
+        writes,
+        removeKeys: removals,
+        guard: guard,
+        refresh: cachePolicy == AgentQueryLoadPolicy.forceRefresh,
+      );
       if (cancelScope?.isCancelled ?? false) {
         return const Failure(OperationCancelledFailure());
       }
@@ -429,7 +432,6 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         if (factKind != _strategy.factKind) {
           return;
         }
-        _cacheGeneration++;
         await _factsStore.removeKey(
           _storageKeyForScope(
             userId: userId,
@@ -439,12 +441,10 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
           ),
         );
       case AgentQueryCacheInvalidateUser(:final userId):
-        _cacheGeneration++;
         await _factsStore.removeMatching(
           AgentQueryFactsKeyPrefix.forUser(userId),
         );
       case AgentQueryCacheInvalidateAgent(:final userId, :final agentId):
-        _cacheGeneration++;
         await _factsStore.removeMatching(
           AgentQueryFactsKeyPrefix.forAgent(userId: userId, agentId: agentId),
         );
@@ -452,17 +452,12 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         if (factKind != _strategy.factKind) {
           return;
         }
-        _cacheGeneration++;
         await _factsStore.removeMatchingFactKind(
           userId: userId,
           factKind: factKind,
         );
     }
   }
-
-  // Invalidation also fences writes from loads that have not reached storage yet.
-  bool _canPersist(int generation, AgentQueriesCancelScope? cancelScope) =>
-      generation == _cacheGeneration && !(cancelScope?.isCancelled ?? false);
 
   String _storageKeyForScope({
     required String userId,
@@ -694,7 +689,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       if (decoded != null) {
         return Success<List<Row>, AppFailure>(decoded);
       }
-      await _factsStore.removeKey(storageKey);
+      removals.add(storageKey);
     }
 
     var result = prefetchedNetworkResult;

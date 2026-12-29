@@ -46,6 +46,14 @@ final class InMemoryAgentQueryTargetResolutionCache
   final Map<String, _AgentQueryTargetResolutionCacheEntry> _entries =
       <String, _AgentQueryTargetResolutionCacheEntry>{};
 
+  final _userGenerations = <String, int>{};
+  int _globalGeneration = 0;
+  int _nextGeneration = 0;
+
+  @override
+  int generationFor(String userId) =>
+      _userGenerations[userId] ?? _globalGeneration;
+
   @override
   void publish({
     required String userId,
@@ -99,11 +107,14 @@ final class InMemoryAgentQueryTargetResolutionCache
 
   @override
   void invalidate({required String userId}) {
+    _userGenerations[userId] = ++_nextGeneration;
     _entries.removeWhere((_, entry) => entry.userId == userId);
   }
 
   @override
   void clearAll() {
+    _globalGeneration = ++_nextGeneration;
+    _userGenerations.clear();
     _entries.clear();
   }
 

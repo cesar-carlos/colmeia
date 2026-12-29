@@ -6,11 +6,20 @@ typedef AgentQueryFactWrite = ({
   int schemaVersion,
 });
 
+/// Returns false for a key invalidated since a load began.
+typedef AgentQueryFactWriteGuard = bool Function(String storageKey);
+
 /// Opaque persistence for consolidated agent-query fact payloads.
 abstract interface class AgentQueryFactsStore {
   /// Changes after each mutation. A null revision disables read reuse while
   /// writes or invalidations are pending.
   int? get readRevision;
+
+  /// Capture before starting any asynchronous work, including target resolution.
+  AgentQueryFactWriteGuard get writeGuard;
+
+  /// Reject late results and drain mutations already queued before sign-out.
+  Future<void> invalidatePendingWrites();
 
   Future<List<int>?> readPayload({
     required String storageKey,
@@ -30,10 +39,13 @@ abstract interface class AgentQueryFactsStore {
   });
 
   /// Removes stale keys before writing fresh facts in the same mutation.
-  /// Updates retention once per affected user.
+  /// Updates retention once per affected user. A [refresh] also prevents
+  /// earlier requests from overwriting the replaced keys.
   Future<void> writePayloads(
     List<AgentQueryFactWrite> writes, {
     Set<String> removeKeys = const {},
+    AgentQueryFactWriteGuard? guard,
+    bool refresh = false,
   });
 
   Future<void> removeKey(String storageKey);

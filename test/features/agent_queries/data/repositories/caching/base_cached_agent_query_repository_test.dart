@@ -5,6 +5,7 @@ import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_total_diario_vendas_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_total_diario_vendas_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/domain/cache/agent_query_fact_kind.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_cache_invalidate_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_filter.dart';
@@ -34,9 +35,15 @@ void main() {
     });
 
     for (final days in [1, 2]) {
-      for (final cancel in [false, true]) {
+      for (final action in [
+        'cancellation',
+        'repository',
+        'fact kind',
+        'logout',
+      ]) {
+        final cancel = action == 'cancellation';
         test(
-          'should prevent late $days-day writes after ${cancel ? 'cancellation' : 'invalidation'}',
+          'should prevent late $days-day writes after $action',
           () async {
             final started = Completer<void>();
             final release = Completer<void>();
@@ -69,6 +76,13 @@ void main() {
             await started.future;
             if (cancel) {
               scope.cancelAll();
+            } else if (action == 'fact kind') {
+              await cachingRepo.factsStore.removeMatchingFactKind(
+                userId: 'u1',
+                factKind: AgentQueryFactKind.dailySales,
+              );
+            } else if (action == 'logout') {
+              await cachingRepo.factsStore.invalidatePendingWrites();
             } else {
               await cachingRepo.invalidateCache(
                 const AgentQueryCacheInvalidateUser(userId: 'u1'),

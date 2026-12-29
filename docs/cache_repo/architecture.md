@@ -123,16 +123,16 @@ Use cases always depend on `ResumoXRepository`; they do not branch on decorator 
 
 ## In-flight invalidation
 
-`BaseCachedAgentQueryRepository` advances an instance-local generation before
-removing facts. Loads started under an older generation may return their results,
-but cannot submit new persistent writes through unary, range-coalesced, or batch
-paths. For simplicity, an invalidation fences all pending writes in that repository
-instance, including other agents; subsequent loads can persist normally.
-Cancelled loads return `OperationCancelledFailure` and do not submit new writes.
-Already submitted writes remain ordered by the facts store mutation queue.
+Cached repositories and Overview capture a write guard from the shared
+`AgentQueryFactsStore` before loading. Direct removals and refreshes reject
+late writes and deletions for matching keys across repository instances.
+Other keys remain writable. Cancelled repository loads return
+`OperationCancelledFailure`. Already submitted mutations run in queue order.
+The guard applies within one store instance. Browser tabs have separate stores.
 
-This is not cross-tab synchronization: other repository instances, direct facts
-writers, and other browser tabs require separate lifecycle coordination.
+The target resolver checks the resolution cache generation after asynchronous
+steps. Invalidating a user cancels that user's pending resolutions. Clearing
+the catalog cancels pending resolutions for all users.
 
 ## Components
 
@@ -204,7 +204,11 @@ One **canonical writer** per `FactKind` + bucket. Readers (overview assembler, o
 
 ## Overview integration path
 
-`OverviewBatchLoader` loads daily sales and monthly parcels per target via `LoadResumoTotalDiarioVendasUseCase` and `LoadResumoParcelasMensalUseCase` (decorated repositories). Section SQL batches exclude those queries when both use cases are injected. Other overview sections still use `executeSqlBatch` until migrated.
+`OverviewBatchLoader` can load daily sales and monthly parcels per target via
+`LoadResumoTotalDiarioVendasUseCase` and `LoadResumoParcelasMensalUseCase`.
+Warm default loads can omit those queries from SQL. Cold loads and forced
+refreshes persist successful SQL sections through `OverviewBatchFactsPersister`
+using the same storage keys as the decorated repositories.
 
 Missing `client_token` for a target fails with an explicit error in online
 loads. The removed legacy overview snapshot fallback is not restored by PWA:
@@ -213,7 +217,9 @@ only for its matching agent and period.
 
 ## Sign-out
 
-`AppCacheStore.clearAll()` on session end must remove fact keys (same as other dashboard caches). Optionally `AgentQueryCacheControl.invalidateCache` with user scope before clear.
+Session invalidation clears the target catalog and blocks pending fact writes.
+Logout waits for queued mutations before `AppCacheStore.clearAll()` removes
+facts and other dashboard caches.
 
 ## Platform storage
 
