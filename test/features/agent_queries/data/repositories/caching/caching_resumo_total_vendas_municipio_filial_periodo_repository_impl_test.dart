@@ -40,6 +40,22 @@ void main() {
           );
     });
 
+    test('rejects reversed dates before merging municipality rows', () async {
+      final filter = ResumoTotalVendasMunicipioFilialPeriodoFilter(
+        dataVendaInicio: DateTime(2026, 5),
+        dataVendaFim: DateTime(2026, 4, 30),
+      );
+      final result = await cachingRepo.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+
+      expect(result.exceptionOrNull(), isA<ValidationFailure>());
+      expect(result.exceptionOrNull()!.message, filter.validationError());
+      expect(delegate.loadCount, 0);
+    });
+
     test(
       'defaultLoad reads closed bucket from store without delegate',
       () async {

@@ -46,8 +46,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     required this._delegateLoad,
     required this._factsStore,
     required this._strategy,
+    required this._bucketBatchSupport,
     this._agentQueriesRepository,
-    this._bucketBatchSupport,
     DateTime Function()? clock,
     int? bucketLoadConcurrency,
     bool? useExecuteBatchForBuckets,
@@ -63,7 +63,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
   final AgentQueryFactsStore _factsStore;
   final AgentQueryCacheStrategy<Filter, Row> _strategy;
   final AgentQueriesRepository? _agentQueriesRepository;
-  final AgentQueryFactsBucketBatchSupport<Filter, Row>? _bucketBatchSupport;
+  final AgentQueryFactsBucketBatchSupport<Filter, Row> _bucketBatchSupport;
   final DateTime Function() _clock;
   final int _bucketLoadConcurrency;
   final bool _useExecuteBatchForBuckets;
@@ -88,6 +88,15 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
   }) async {
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
+    }
+    // Empty plans and cache hits can both skip the SQL repository entirely.
+    final validationError = _bucketBatchSupport.validationError(filter);
+    if (validationError != null) {
+      return AgentSqlRepositoryExecution.invalidFilters<List<Row>>(
+        message: validationError,
+        operation: _bucketBatchSupport.operation,
+        agentId: agentId.trim(),
+      );
     }
     if (cachePolicy == AgentQueryLoadPolicy.networkOnly ||
         _strategy.storageMode == ConsolidationStorageMode.derivedOnly) {
@@ -523,12 +532,6 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     );
   }
 
-  bool get _canBatchNetworkBuckets {
-    return _useExecuteBatchForBuckets &&
-        _agentQueriesRepository != null &&
-        _bucketBatchSupport != null;
-  }
-
   Future<Map<String, AppResult<List<Row>>>> _loadNetworkBucketsViaExecuteBatch({
     required String userId,
     required String agentId,
@@ -541,25 +544,14 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     bool? hubConnectedFromApprovedCatalogRow,
     AgentQueriesCancelScope? cancelScope,
   }) async {
-    if (networkBucketIds.isEmpty || !_canBatchNetworkBuckets) {
+    final agentQueriesRepository = _agentQueriesRepository;
+    if (networkBucketIds.isEmpty ||
+        !_useExecuteBatchForBuckets ||
+        agentQueriesRepository == null) {
       return <String, AppResult<List<Row>>>{};
     }
 
-    final batchSupport = _bucketBatchSupport!;
-    final agentQueriesRepository = _agentQueriesRepository!;
-
-    final validationError = batchSupport.validationError(rangeFilter);
-    if (validationError != null) {
-      final failure = AgentSqlRepositoryExecution.invalidFilters<List<Row>>(
-        message: validationError,
-        operation: batchSupport.operation,
-        agentId: agentId.trim(),
-      );
-      return {
-        for (final bucketId in networkBucketIds) bucketId: failure,
-      };
-    }
-
+    final batchSupport = _bucketBatchSupport;
     final networkPolicy = cachePolicy == AgentQueryLoadPolicy.defaultLoad
         ? AgentQueryLoadPolicy.forceRefresh
         : cachePolicy;

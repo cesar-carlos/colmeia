@@ -125,6 +125,23 @@ void main() {
     );
   });
 
+  test('invalid flags stop range and batch execution before SQL', () async {
+    final result = await cachingRepo.load(
+      userId: 'u1',
+      agentId: 'a1',
+      filter: ResumoTotalDiarioVendasFilter(
+        dataVendaInicio: DateTime(2026, 6),
+        dataVendaFim: DateTime(2026, 6, 2),
+        geraFinanceiro: 'X',
+      ),
+    );
+
+    expect(result.exceptionOrNull(), isA<ValidationFailure>());
+    expect(result.exceptionOrNull()!.message, 'geraFinanceiro must be S or N');
+    expect(delegate.loadCount, 0);
+    verifyZeroInteractions(agentQueries);
+  });
+
   test('365 daily buckets read each of 5000 range rows once', () async {
     final rows = CountingRows([
       for (var i = 0; i < 5000; i++)

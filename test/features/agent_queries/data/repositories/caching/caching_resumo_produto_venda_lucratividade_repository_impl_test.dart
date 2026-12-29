@@ -30,6 +30,22 @@ void main() {
       );
     });
 
+    test('rejects periods exceeding the report limit', () async {
+      final filter = ResumoProdutoVendaLucratividadeFilter(
+        dataVendaInicio: DateTime(2024),
+        dataVendaFim: DateTime(2025),
+      );
+      final result = await cachingRepo.loadAll(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+
+      expect(result.exceptionOrNull(), isA<ValidationFailure>());
+      expect(result.exceptionOrNull()!.message, filter.validationError());
+      expect(delegate.loadCount, 0);
+    });
+
     test(
       'defaultLoad reads closed period bucket from store without delegate',
       () async {

@@ -170,9 +170,11 @@ Prefix constant: `AppKvCacheKeyPrefixes.agentQueryFacts`.
 
 ### `BaseCachedAgentQueryRepository`
 
-Shared decorator logic:
+After checking cancellation, `loadWithCache` validates the original filter
+for every load policy, even when SQL batching is disabled. Invalid filters
+return `ValidationFailure` before bucket planning, cache access or SQL.
 
-1. If `cachePolicy` is `networkOnly` or strategy absent → delegate only.
+1. Delegate directly for `networkOnly` or a `derivedOnly` strategy.
 2. `plan` buckets for filter + clock.
 3. For `defaultLoad`: read closed buckets from store; collect misses + open buckets.
 4. For `forceRefresh`: skip store reads for buckets in scope; always network for needed buckets.

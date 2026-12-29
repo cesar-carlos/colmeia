@@ -34,6 +34,76 @@ void main() {
       );
     });
 
+    for (final policy in AgentQueryLoadPolicy.values) {
+      test(
+        'rejects reversed dates before planning with ${policy.name}',
+        () async {
+          var clockReads = 0;
+          final repository = CachingResumoTotalDiarioVendasRepositoryImpl(
+            delegate: fakeDelegate,
+            factsStore: memoryAgentQueryFactsStore(),
+            clock: () {
+              clockReads++;
+              return clock;
+            },
+            useExecuteBatchForBuckets: false,
+          );
+          final result = await repository.load(
+            userId: 'u1',
+            agentId: ' a1 ',
+            filter: ResumoTotalDiarioVendasFilter(
+              dataVendaInicio: DateTime(2026, 6, 2),
+              dataVendaFim: DateTime(2026, 6),
+            ),
+            cachePolicy: policy,
+          );
+
+          final failure = result.exceptionOrNull();
+          expect(failure, isA<ValidationFailure>());
+          expect(
+            failure!.message,
+            'dataVendaFim must be on or after dataVendaInicio',
+          );
+          expect(failure.context['operation'], 'loadResumoTotalDiarioVendas');
+          expect(failure.context['agentId'], 'a1');
+          expect(clockReads, 0);
+          expect(fakeDelegate.loadCount, 0);
+        },
+      );
+    }
+
+    test('cancellation takes precedence over invalid dates', () async {
+      final result = await cachingRepo.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: ResumoTotalDiarioVendasFilter(
+          dataVendaInicio: DateTime(2026, 6, 2),
+          dataVendaFim: DateTime(2026, 6),
+        ),
+        cancelScope: AgentQueriesCancelScope()..cancelAll(),
+      );
+
+      expect(result.exceptionOrNull(), isA<OperationCancelledFailure>());
+      expect(fakeDelegate.loadCount, 0);
+    });
+
+    test(
+      'a valid calendar day with no sales still returns an empty success',
+      () async {
+        final result = await cachingRepo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: DateTime(2026, 6, 1, 18),
+            dataVendaFim: DateTime(2026, 6, 1, 9),
+          ),
+        );
+
+        expect(result.getOrThrow(), isEmpty);
+        expect(fakeDelegate.loadCount, 1);
+      },
+    );
+
     for (final days in [1, 2]) {
       for (final action in [
         'cancellation',

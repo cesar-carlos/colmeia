@@ -1,6 +1,7 @@
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_parcelas_mensal_cache_strategy.dart';
+import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_parcelas_mensal_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_parcelas_mensal_filter.dart';
@@ -27,6 +28,74 @@ void main() {
         factsStore: memoryAgentQueryFactsStore(),
         clock: () => clock,
       );
+    });
+
+    test('a stored month cannot bypass branch validation', () async {
+      final memory = MemoryAppCacheStore();
+      final store = HiveAgentQueryFactsStore(memory);
+      final repository = CachingResumoParcelasMensalRepositoryImpl(
+        delegate: delegate,
+        factsStore: store,
+        clock: () => clock,
+      );
+      final filter = ResumoParcelasMensalFilter(
+        dataVendaInicio: DateTime(2026, 4),
+        dataVendaFim: DateTime(2026, 4, 30),
+        codFilial: 1,
+      );
+      await store.writePayload(
+        storageKey: strategy.storageKey(
+          userId: 'u1',
+          agentId: 'a1',
+          bucketId: '2026-04',
+          rangeFilter: filter,
+        ),
+        payload: strategy.encodePayload(const [
+          ResumoParcelasMensalRow(
+            codEmpresa: 1,
+            codFilial: 1,
+            ano: 2026,
+            mes: 4,
+            anoMes: '2026/04',
+            qtdVendas: 1,
+            valorParcela: 10,
+          ),
+        ]),
+        schemaVersion: strategy.schemaVersion,
+      );
+      memory.reads.clear();
+      memory.writes.clear();
+
+      final result = await repository.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+
+      expect(result.exceptionOrNull(), isA<ValidationFailure>());
+      expect(
+        result.exceptionOrNull()!.message,
+        'codEmpresa must be set when codFilial is set',
+      );
+      expect(memory.reads, isEmpty);
+      expect(memory.writes, isEmpty);
+      expect(delegate.loadCount, 0);
+    });
+
+    test('rejects reversed dates across years', () async {
+      final filter = ResumoParcelasMensalFilter(
+        dataVendaInicio: DateTime(2026),
+        dataVendaFim: DateTime(2025, 12, 31),
+      );
+      final result = await cachingRepo.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+
+      expect(result.exceptionOrNull(), isA<ValidationFailure>());
+      expect(result.exceptionOrNull()!.message, filter.validationError());
+      expect(delegate.loadCount, 0);
     });
 
     test(

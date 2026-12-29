@@ -1,3 +1,4 @@
+import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_parcelas_dia_semana_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_parcelas_dia_semana_repository_impl.dart';
@@ -26,6 +27,22 @@ void main() {
         factsStore: memoryAgentQueryFactsStore(),
         clock: () => clock,
       );
+    });
+
+    test('rejects reversed dates within one month', () async {
+      final filter = ResumoParcelasDiaSemanaFilter(
+        dataVendaInicio: DateTime(2026, 4, 15),
+        dataVendaFim: DateTime(2026, 4, 14),
+      );
+      final result = await cachingRepo.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+
+      expect(result.exceptionOrNull(), isA<ValidationFailure>());
+      expect(result.exceptionOrNull()!.message, filter.validationError());
+      expect(delegate.loadCount, 0);
     });
 
     test(
