@@ -206,12 +206,11 @@ void main() {
           // 30s, so this counts as expiring.
           expiresAt: fixedNow.add(const Duration(seconds: 10)),
         );
-        when(
-          () => localDataSource.readSession(),
-        ).thenAnswer((_) async => session);
-        when(
-          () => localDataSource.saveSession(any()),
-        ).thenAnswer((_) async {});
+        var stored = session;
+        when(localDataSource.readSession).thenAnswer((_) async => stored);
+        when(() => localDataSource.saveSession(any())).thenAnswer((call) async {
+          stored = call.positionalArguments.single as AuthSessionModel;
+        });
 
         // Rewire the interceptor with a fixed clock so the test does
         // not race with real time.
@@ -228,20 +227,6 @@ void main() {
         var refreshCalls = 0;
         refreshDio.httpClientAdapter = _TestHttpClientAdapter((options) async {
           refreshCalls += 1;
-          // After refresh, the accessor still returns the OLD session
-          // because we use a single mock — we override the read here
-          // to give the second read (post-refresh) the fresh token.
-          when(
-            () => localDataSource.readSession(),
-          ).thenAnswer(
-            (_) async => AuthSessionModel(
-              userId: session.userId,
-              email: session.email,
-              accessToken: 'fresh-token',
-              refreshToken: 'fresh-refresh',
-              expiresAt: fixedNow.add(const Duration(hours: 1)),
-            ),
-          );
           return _jsonBody(<String, Object?>{
             'accessToken': 'fresh-token',
             'refreshToken': 'fresh-refresh',

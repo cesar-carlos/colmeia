@@ -37,12 +37,23 @@ class AuthInterceptor extends QueuedInterceptor {
       return;
     }
 
+    final generation = _refreshCoordinator.sessionGeneration;
+    final original = options.extra[AuthRequestOptions.sessionGeneration] ??=
+        generation;
+    if (original != generation) {
+      _rejectStaleRequest(options, handler);
+      return;
+    }
     if (options.headers.containsKey(_authorizationHeader)) {
       handler.next(options);
       return;
     }
 
     var session = await _sessionAccessor.read();
+    if (generation != _refreshCoordinator.sessionGeneration) {
+      _rejectStaleRequest(options, handler);
+      return;
+    }
 
     // Proactive refresh: when the stored access token is already past
     // `expiresAt` (or about to expire within `_proactiveRefreshWindow`),
@@ -59,10 +70,14 @@ class AuthInterceptor extends QueuedInterceptor {
         _shouldRefreshProactively(session.expiresAt, options)) {
       try {
         final refreshed = await _refreshCoordinator.refreshAccessToken();
-        if (refreshed != null && refreshed.isNotEmpty) {
-          // Re-read to get the freshly persisted session (with new
-          // `expiresAt`) so the header below uses it.
-          session = await _sessionAccessor.read() ?? session;
+        if (refreshed == null || refreshed.isEmpty) {
+          _rejectStaleRequest(options, handler);
+          return;
+        }
+        session = await _sessionAccessor.read();
+        if (session?.accessToken != refreshed) {
+          _rejectStaleRequest(options, handler);
+          return;
         }
       } on Object catch (error, stackTrace) {
         // A still-valid token can be used after a transient refresh failure.
@@ -79,6 +94,10 @@ class AuthInterceptor extends QueuedInterceptor {
       }
     }
 
+    if (generation != _refreshCoordinator.sessionGeneration) {
+      _rejectStaleRequest(options, handler);
+      return;
+    }
     if (session != null && !session.expiresAt.isAfter(_clock())) {
       handler.reject(
         DioException(
@@ -94,6 +113,19 @@ class AuthInterceptor extends QueuedInterceptor {
       options.headers[_authorizationHeader] = 'Bearer ${session.accessToken}';
     }
     handler.next(options);
+  }
+
+  void _rejectStaleRequest(
+    RequestOptions options,
+    RequestInterceptorHandler handler,
+  ) {
+    handler.reject(
+      DioException(
+        requestOptions: options,
+        type: DioExceptionType.cancel,
+        message: 'The session changed while preparing this request',
+      ),
+    );
   }
 
   bool _shouldRefreshProactively(
@@ -133,7 +165,9 @@ class AuthInterceptor extends QueuedInterceptor {
     // (e.g. one per E2E process) or another client, not this path.
     final response = err.response;
     final request = err.requestOptions;
+    final generation = request.extra[AuthRequestOptions.sessionGeneration];
     if (response?.statusCode != 401 ||
+        generation != _refreshCoordinator.sessionGeneration ||
         _shouldSkipAuth(request) ||
         request.data is FormData ||
         request.extra[AuthRequestOptions.disableAuthRetry] == true ||
@@ -145,7 +179,8 @@ class AuthInterceptor extends QueuedInterceptor {
     try {
       final refreshedAccessToken = await _refreshCoordinator
           .refreshAccessToken();
-      if (refreshedAccessToken == null) {
+      if (refreshedAccessToken == null ||
+          generation != _refreshCoordinator.sessionGeneration) {
         handler.next(err);
         return;
       }

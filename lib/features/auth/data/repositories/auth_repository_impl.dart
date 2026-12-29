@@ -19,10 +19,10 @@ class AuthRepositoryImpl implements AuthRepository {
     required this._localDataSource,
     required this._remoteDataSource,
     required this._appCacheStore,
-    this._sessionEvents,
+    AuthSessionEvents? sessionEvents,
     this._offlineSessionAllowed,
     this.beforeLocalLogout,
-  });
+  }) : _sessionEvents = sessionEvents ?? AuthSessionEvents();
 
   final Future<bool?> Function(String userId)? _offlineSessionAllowed;
   final Future<void> Function(String userId)? beforeLocalLogout;
@@ -31,12 +31,14 @@ class AuthRepositoryImpl implements AuthRepository {
   final AuthRemoteDataSource _remoteDataSource;
   final AppCacheStore _appCacheStore;
 
-  /// Optional sink used to broadcast invalidation when a stored session
-  /// fails to refresh on boot. Same channel the dio refresh
-  /// coordinator uses on 401/403, kept optional so existing tests
-  /// that wire the repository directly do not need to materialise
-  /// the events stream.
-  final AuthSessionEvents? _sessionEvents;
+  final AuthSessionEvents _sessionEvents;
+
+  static const _sessionChanged = Failure<AuthSession, AppFailure>(
+    SessionFailure(
+      message: 'Session changed during authentication',
+      userMessage: 'A sessão mudou. Entre novamente.',
+    ),
+  );
 
   @override
   Future<AppResult<AuthSession>> login({
@@ -44,12 +46,18 @@ class AuthRepositoryImpl implements AuthRepository {
     required String password,
   }) async {
     final redactedEmail = LogRedaction.redactEmail(email);
+    final guard = _sessionEvents.guard;
+    final generation = guard.generation;
     try {
       final authSessionModel = await _remoteDataSource.login(
         email: email,
         password: password,
       );
-      await _localDataSource.saveSession(authSessionModel);
+      final saved = await guard.saveLogin(
+        generation,
+        () => _localDataSource.saveSession(authSessionModel),
+      );
+      if (!saved) return _sessionChanged;
       AppLogger.info(
         'User authenticated successfully',
         context: <String, Object?>{
@@ -482,46 +490,13 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<AppResult<Unit>> logout() async {
+    _sessionEvents.notifyInvalidated();
     try {
-      final storedSession = await _localDataSource.readSession();
-      _sessionEvents?.notifyInvalidated();
-      if (storedSession != null) {
-        try {
-          await beforeLocalLogout?.call(storedSession.userId);
-        } on Object {
-          AppLogger.warning(
-            'PWA logout cleanup failed; local session will still be cleared',
-          );
-        }
-      }
-      if (storedSession != null) {
-        await _remoteDataSource.logout(
-          refreshToken: storedSession.refreshToken,
-        );
-      }
-      await _localDataSource.clearSession();
-      await _appCacheStore.clearAll();
-      _sessionEvents?.notifyInvalidated();
+      await _clearAndRevokeSession();
       AppLogger.info(
         'User session cleared',
-        context: const <String, Object?>{
-          'operation': 'logout',
-        },
+        context: const <String, Object?>{'operation': 'logout'},
       );
-
-      return const Success<Unit, AppFailure>(unit);
-    } on DioException catch (error, stackTrace) {
-      AppLogger.warning(
-        'Remote client logout failed; local session will still be cleared',
-        context: const <String, Object?>{
-          'operation': 'logout',
-        },
-        error: error,
-        stackTrace: stackTrace,
-      );
-      await _localDataSource.clearSession();
-      await _appCacheStore.clearAll();
-      _sessionEvents?.notifyInvalidated();
       return const Success<Unit, AppFailure>(unit);
     } on Object catch (error, stackTrace) {
       AppLogger.error(
@@ -546,10 +521,51 @@ class AuthRepositoryImpl implements AuthRepository {
     }
   }
 
+  Future<void> _clearAndRevokeSession() async {
+    String? refreshToken;
+    try {
+      await _sessionEvents.guard.serialize(() async {
+        final session = await _localDataSource.readSession();
+        if (session != null) {
+          refreshToken = session.refreshToken;
+          try {
+            await beforeLocalLogout?.call(session.userId);
+          } on Object {
+            AppLogger.warning(
+              'PWA logout cleanup failed; local session will still be cleared',
+            );
+          }
+        }
+        await _localDataSource.clearSession();
+        await _appCacheStore.clearAll();
+      });
+    } finally {
+      // Revoke the captured credentials even if local cleanup failed. A late
+      // network response must never clear the next login.
+      final token = refreshToken;
+      if (token != null) {
+        try {
+          await _remoteDataSource.logout(refreshToken: token);
+        } on DioException catch (error, stackTrace) {
+          AppLogger.warning(
+            'Remote client logout failed',
+            context: const <String, Object?>{'operation': 'logout'},
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+      }
+    }
+  }
+
   @override
   Future<AppResult<AuthSession>> restoreSession() async {
+    final guard = _sessionEvents.guard;
+    final generation = guard.generation;
+    if (!guard.isCurrent(generation)) return _sessionChanged;
     try {
       final authSessionModel = await _localDataSource.readSession();
+      if (!guard.isCurrent(generation)) return _sessionChanged;
 
       if (authSessionModel == null) {
         AppLogger.debug(
@@ -568,6 +584,7 @@ class AuthRepositoryImpl implements AuthRepository {
 
       final session = authSessionModel.toEntity();
       final offlineAccess = await _offlineSessionAllowed?.call(session.userId);
+      if (!guard.isCurrent(generation)) return _sessionChanged;
       if (offlineAccess != null) {
         return offlineAccess
             ? Success<AuthSession, AppFailure>(session)
@@ -581,11 +598,21 @@ class AuthRepositoryImpl implements AuthRepository {
       }
 
       if (session.isExpired) {
+        Future<bool> apply(Future<void> Function() write) => guard.applyRefresh(
+          generation: generation,
+          original: authSessionModel,
+          read: _localDataSource.readSession,
+          write: write,
+        );
+
         try {
           final refreshedSession = await _remoteDataSource.refreshSession(
             currentSession: authSessionModel,
           );
-          await _localDataSource.saveSession(refreshedSession);
+          final saved = await apply(
+            () => _localDataSource.saveSession(refreshedSession),
+          );
+          if (!saved || !guard.isCurrent(generation)) return _sessionChanged;
           AppLogger.info(
             'Stored session refreshed successfully',
             context: <String, Object?>{
@@ -595,23 +622,21 @@ class AuthRepositoryImpl implements AuthRepository {
           );
           return Success<AuthSession, AppFailure>(refreshedSession.toEntity());
         } on Object catch (error, stackTrace) {
+          if (!guard.isCurrent(generation)) return _sessionChanged;
           if (error is DioException &&
               mapToAppFailure(error, stackTrace: stackTrace).isTransient) {
-            if (await _offlineSessionAllowed?.call(session.userId) ?? false) {
+            final allowed = await _offlineSessionAllowed?.call(session.userId);
+            if (!guard.isCurrent(generation)) return _sessionChanged;
+            if (allowed ?? false) {
               return Success<AuthSession, AppFailure>(session);
             }
             return Failure<AuthSession, AppFailure>(
               mapToAppFailure(error, stackTrace: stackTrace),
             );
           }
-          await _localDataSource.clearSession();
-          // Broadcast the invalidation so other consumers wired to
-          // `AuthSessionEvents` (typically the consumer socket
-          // connection) drop their state too. Without this, a failed
-          // boot-time refresh leaves the socket holding a stale
-          // assumption of "session present" until the next manual
-          // disconnect.
-          _sessionEvents?.notifyInvalidated();
+          final cleared = await apply(_localDataSource.clearSession);
+          if (!cleared || !guard.isCurrent(generation)) return _sessionChanged;
+          _sessionEvents.notifyInvalidated();
           AppLogger.warning(
             'Stored session expired and refresh failed',
             context: <String, Object?>{

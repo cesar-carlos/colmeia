@@ -20,26 +20,42 @@ class AuthRefreshCoordinator {
   final AuthSessionEvents _sessionEvents;
   static const Set<int> _sessionInvalidationStatusCodes = <int>{400, 401, 403};
 
-  Future<String?>? _inFlightRefresh;
+  ({int generation, Future<String?> operation})? _inFlightRefresh;
+
+  int get sessionGeneration => _sessionEvents.guard.generation;
 
   Future<String?> refreshAccessToken() {
+    final generation = sessionGeneration;
+    if (!_sessionEvents.guard.isCurrent(generation)) {
+      return Future.value();
+    }
     final inFlight = _inFlightRefresh;
-    if (inFlight != null) {
-      return inFlight;
+    if (inFlight != null && inFlight.generation == generation) {
+      return inFlight.operation;
     }
 
-    final operation = _refresh().whenComplete(() {
-      _inFlightRefresh = null;
+    final operation = _refresh(generation).whenComplete(() {
+      if (_inFlightRefresh?.generation == generation) {
+        _inFlightRefresh = null;
+      }
     });
-    _inFlightRefresh = operation;
+    _inFlightRefresh = (generation: generation, operation: operation);
     return operation;
   }
 
-  Future<String?> _refresh() async {
+  Future<String?> _refresh(int generation) async {
+    final guard = _sessionEvents.guard;
     final currentSession = await _sessionAccessor.read();
-    if (currentSession == null) {
+    if (currentSession == null || !guard.isCurrent(generation)) {
       return null;
     }
+
+    Future<bool> apply(Future<void> Function() write) => guard.applyRefresh(
+      generation: generation,
+      original: currentSession,
+      read: _sessionAccessor.read,
+      write: write,
+    );
 
     try {
       final response = await _refreshDio.post<Map<String, dynamic>>(
@@ -53,6 +69,7 @@ class AuthRefreshCoordinator {
           },
         ),
       );
+      if (!guard.isCurrent(generation)) return null;
       final responseBody = response.data;
       if (responseBody == null) {
         throw const FormatException('Refresh response is null');
@@ -66,16 +83,17 @@ class AuthRefreshCoordinator {
             role: currentSession.role,
             accountStatus: currentSession.accountStatus,
           );
-      await _sessionAccessor.save(refreshedSession);
+      final saved = await apply(() => _sessionAccessor.save(refreshedSession));
+      if (!saved || !guard.isCurrent(generation)) return null;
       _sessionEvents.notifySessionRenewed();
       return refreshedSession.accessToken;
     } on DioException catch (error) {
+      if (!guard.isCurrent(generation)) return null;
       if (_shouldInvalidateSession(error.response?.statusCode)) {
-        await _sessionAccessor.clear();
+        final cleared = await apply(_sessionAccessor.clear);
+        if (!cleared || !guard.isCurrent(generation)) return null;
         _sessionEvents.notifyInvalidated();
       }
-      rethrow;
-    } on Object {
       rethrow;
     }
   }
