@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:colmeia/core/di/injector_cache_refresh_reports.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
@@ -18,6 +20,7 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/notas_entrada_filter.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/resumo_produto_venda_lucratividade_mensal_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/margem_produto_repository.dart';
@@ -410,6 +413,7 @@ void main() {
       ),
     );
     expect(capture.incomplete, isTrue);
+    expect(capture.queries, isEmpty);
   });
   Future<void> seed({
     Duration age = Duration.zero,
@@ -443,6 +447,183 @@ void main() {
     when(() => store.read('user', 'job', includeSnapshot: false))
         .thenAnswer((_) async => record);
   }
+
+  group('scheduled monthly profit', () {
+    final start = DateTime(2024, 1, 12);
+    final end = DateTime(2024, 12, 20);
+    final filter = ResumoProdutoVendaLucratividadeMensalFilter(
+      dataVendaInicio: start,
+      dataVendaFim: end,
+    );
+    late ResumoProdutoVendaLucratividadeMensalRepositoryImpl monthly;
+    late RegisteredReportRefreshExecutor executor;
+    late List<AgentSqlExecuteRequest> calls;
+
+    setUp(() {
+      calls = [];
+      monthly = ResumoProdutoVendaLucratividadeMensalRepositoryImpl(repository);
+      final getIt = GetIt.asNewInstance();
+      addTearDown(getIt.reset);
+      getIt
+        ..registerSingleton<AgentClientTokenReader>(_Tokens())
+        ..registerSingleton<ResumoProdutoVendaLucratividadeMensalRepository>(
+          monthly,
+        );
+      executor = createReportRefreshExecutor(getIt);
+      schedule = CacheRefreshSchedule(
+        id: 'job',
+        userId: 'user',
+        agentId: 'agent',
+        reportId: 'monthlyProfit',
+        period: CacheRefreshPeriod.fixed,
+        start: start,
+        end: end,
+      );
+    });
+
+    void stubMonths({int branches = 34, bool shortRetry = false}) {
+      when(
+        () => queries.executeSql(any(), cancelScope: any(named: 'cancelScope')),
+      ).thenAnswer((call) async {
+        final sql = call.positionalArguments.single as AgentSqlExecuteRequest;
+        calls.add(sql);
+        final first = DateTime.parse(
+          sql.namedParams['dataVendaInicio']! as String,
+        );
+        final last = DateTime.parse(sql.namedParams['dataVendaFim']! as String);
+        final limit = sql.executeOptions!.maxRows!;
+        final length = (last.month - first.month + 1) * branches;
+        final count = length >= limit
+            ? limit
+            : shortRetry
+            ? 1
+            : length;
+        final rows = List.generate(count, (i) {
+          final month = first.month + i ~/ branches;
+          return <String, dynamic>{
+            'CodEmpresa': 1,
+            'CodFilial': length >= limit ? 999 : i % branches + 1,
+            'Ano': 2024,
+            'Mes': month,
+            'AnoMes': '2024/${month.toString().padLeft(2, '0')}',
+            'QtdVendas': 1,
+            'QtdItensVendido': 1,
+            'ValorTotalCustoMedio': 100,
+            'CustoReposicao': 80,
+            'PontoEquilibrio': 0,
+            'ValorTotalItem': 200,
+          };
+        });
+        return Success(AgentSqlExecutionResult(rows: rows, rowCount: count));
+      });
+    }
+
+    Future<Map<String, dynamic>> refresh() => executor.execute(
+      schedule,
+      schedule.resolvePeriod(DateTime.now()),
+      AgentQueriesCancelScope(),
+    );
+
+    for (final branches in [34, 68]) {
+      test(
+        'publishes and replays all ${12 * branches} rows without repeating capped SQL',
+        () async {
+          stubMonths(branches: branches);
+          final data = await refresh();
+          final expectedCalls = branches == 34 ? 3 : 7;
+          expect(calls, hasLength(expectedCalls));
+          final saved =
+              jsonDecode(jsonEncode(data['queries'])) as Map<String, dynamic>;
+          expect(saved.keys, [AgentQueriesRequestKey.build(calls.first)]);
+          expect(saved.toString(), isNot(contains('SELECT')));
+          expect(saved.toString(), isNot(contains('token')));
+          expect(saved.toString(), isNot(contains('CodFilial: 999')));
+          await seed(queriesByKey: saved);
+          final result = await monthly.loadAll(
+            userId: 'user',
+            agentId: 'agent',
+            clientToken: 'token',
+            filter: filter,
+          );
+          final rows = result.getOrThrow();
+          expect(rows, hasLength(12 * branches));
+          expect(rows.map((r) => (r.codFilial, r.mes)), [
+            for (var branch = 1; branch <= branches; branch++)
+              for (var month = 1; month <= 12; month++) (branch, month),
+          ]);
+          expect(calls, hasLength(expectedCalls));
+          verify(() => presence.reconcile('user', 'agent')).called(1);
+        },
+      );
+    }
+
+    test('a split that recovers too few rows cannot publish', () async {
+      stubMonths(shortRetry: true);
+      await expectLater(refresh(), throwsA(isA<UnknownFailure>()));
+      expect(calls, hasLength(3));
+    });
+
+    for (final counts in [
+      [400, 8],
+      [204, 203],
+    ]) {
+      test(
+        'rejects invalid saved part counts $counts and refreshes the range',
+        () async {
+          stubMonths();
+          final data = await refresh();
+          final saved =
+              jsonDecode(jsonEncode(data['queries'])) as Map<String, dynamic>;
+          (saved.values.single as Map)['partCounts'] = counts;
+          await seed(queriesByKey: saved);
+          final result = await monthly.loadAll(
+            userId: 'user',
+            agentId: 'agent',
+            clientToken: 'token',
+            filter: filter,
+          );
+          expect(result.getOrThrow(), hasLength(408));
+          expect(calls, hasLength(6));
+          expect(
+            calls.skip(4).every((sql) => sql.allowScheduledSnapshot == false),
+            isTrue,
+          );
+        },
+      );
+    }
+
+    test(
+      'recovering a range cannot clear an unrelated incomplete query',
+      () async {
+        stubMonths();
+        final capture = ScheduledQueryCapture();
+        await capture.run(() async {
+          when(
+            () => queries.executeSql(
+              any(
+                that: isA<AgentSqlExecuteRequest>().having(
+                  (r) => r.sql,
+                  'sql',
+                  request.sql,
+                ),
+              ),
+            ),
+          ).thenAnswer(
+            (_) async =>
+                const Success(AgentSqlExecutionResult(rows: [], rowCount: 2)),
+          );
+          await repository.executeSql(request);
+          (await monthly.loadAll(
+            userId: 'user',
+            agentId: 'agent',
+            clientToken: 'token',
+            filter: filter,
+          )).getOrThrow();
+        });
+        expect(capture.incomplete, isTrue);
+      },
+    );
+  });
 
   group('scheduled query index', () {
     test(

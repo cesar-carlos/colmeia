@@ -6,6 +6,7 @@ import 'package:colmeia/features/agent_queries/data/agent_queries_sql_local_date
 import 'package:colmeia/features/agent_queries/data/models/resumo_total_diario_vendas_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_total_diario_vendas_sql.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_sql_repository_execution.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/sales_calendar_range.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_options.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
@@ -62,78 +63,67 @@ class ResumoTotalDiarioVendasRepositoryImpl
 
     final trimmedAgentId = agentId.trim();
 
-    Future<AppResult<List<ResumoTotalDiarioVendasRow>>> executeOnce() {
-      final request = AgentSqlExecuteRequest(
-        agentId: agentId,
-        requestingUserId: userId,
-        hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
-        hubConnectedFromApprovedCatalogRow: hubConnectedFromApprovedCatalogRow,
-        sql: ResumoTotalDiarioVendasSql.query,
-        clientToken: clientToken,
-        bridgeTimeoutMs:
-            bridgeTimeoutMs ?? AppEnvironment.agentSqlBridgeTimeoutMs,
-        namedParams: <String, Object?>{
-          'dataVendaInicio': AgentQueriesSqlLocalDate.format(
-            filter.dataVendaInicio,
-          ),
-          'dataVendaFim': AgentQueriesSqlLocalDate.format(filter.dataVendaFim),
-          'origem': filter.trimmedOrigem,
-          'geraFinanceiro': filter.trimmedGeraFinanceiro,
-          'preVenda': filter.trimmedPreVenda,
-        },
-        executeOptions: const AgentSqlExecuteOptions(
-          executionMode: AgentSqlExecutionMode.preserve,
-          preferDbStreaming: false,
-          maxRows: AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas,
+    final request = AgentSqlExecuteRequest(
+      agentId: agentId,
+      requestingUserId: userId,
+      hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
+      hubConnectedFromApprovedCatalogRow: hubConnectedFromApprovedCatalogRow,
+      sql: ResumoTotalDiarioVendasSql.query,
+      clientToken: clientToken,
+      bridgeTimeoutMs:
+          bridgeTimeoutMs ?? AppEnvironment.agentSqlBridgeTimeoutMs,
+      namedParams: <String, Object?>{
+        'dataVendaInicio': AgentQueriesSqlLocalDate.format(
+          filter.dataVendaInicio,
         ),
-        useRelay: true,
-        // Explicit unary: documented streaming exception for sales-hub reports.
-        // ignore: avoid_redundant_argument_values
-        relayMode: AgentSqlRelayMode.unary,
-        // Sales-hub daily totals always bypass the short transport cache,
-        // including default loads (same policy as other unary report exceptions).
-        skipTransportCache: switch (cachePolicy) {
-          AgentQueryLoadPolicy.defaultLoad ||
-          AgentQueryLoadPolicy.forceRefresh ||
-          AgentQueryLoadPolicy.networkOnly => true,
-        },
-      );
-
-      return AgentSqlRepositoryExecution.execute<
-        List<ResumoTotalDiarioVendasRow>
-      >(
-        agentQueriesRepository: _agentQueriesRepository,
-        request: request,
-        operation: _operation,
-        agentId: trimmedAgentId,
-        unexpectedRowsLogMessage:
-            'Unexpected row shape for ResumoTotalDiarioVendas',
+        'dataVendaFim': AgentQueriesSqlLocalDate.format(filter.dataVendaFim),
+        'origem': filter.trimmedOrigem,
+        'geraFinanceiro': filter.trimmedGeraFinanceiro,
+        'preVenda': filter.trimmedPreVenda,
+      },
+      executeOptions: const AgentSqlExecuteOptions(
+        executionMode: AgentSqlExecutionMode.preserve,
+        preferDbStreaming: false,
         maxRows: AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas,
-        mapExecution: (executionResult) => _mapExecutionToRows(
-          executionResult,
-          agentId: trimmedAgentId,
-          filter: filter,
-        ),
-        cancelScope: cancelScope,
-      );
-    }
+      ),
+      useRelay: true,
+      // Explicit unary: documented streaming exception for sales-hub reports.
+      // ignore: avoid_redundant_argument_values
+      relayMode: AgentSqlRelayMode.unary,
+      // Sales-hub daily totals always bypass the short transport cache,
+      // including default loads (same policy as other unary report exceptions).
+      skipTransportCache: switch (cachePolicy) {
+        AgentQueryLoadPolicy.defaultLoad ||
+        AgentQueryLoadPolicy.forceRefresh ||
+        AgentQueryLoadPolicy.networkOnly => true,
+      },
+    );
 
-    final first = await executeOnce();
-    if (first.isError()) {
-      return first;
-    }
-    final firstRows = first.getOrThrow();
-    if (firstRows.isNotEmpty) {
-      return first;
-    }
-
-    return AgentSqlRepositoryExecution.retryEmptySuccess(
-      executeOnce: executeOnce,
-      delay: emptySuccessRetryDelay,
+    return SalesCalendarRange.day.load(
+      repository: _agentQueriesRepository,
+      request: request,
+      start: filter.dataVendaInicio,
+      end: filter.dataVendaFim,
       operation: _operation,
-      agentId: trimmedAgentId,
+      emptyRetryDelay: emptySuccessRetryDelay,
+      mapExecution: (execution) => _mapExecutionToRows(
+        execution,
+        agentId: trimmedAgentId,
+        filter: filter,
+      ),
+      compare: _compareRows,
       cancelScope: cancelScope,
     );
+  }
+
+  static int _compareRows(
+    ResumoTotalDiarioVendasRow left,
+    ResumoTotalDiarioVendasRow right,
+  ) {
+    final company = left.codEmpresa.compareTo(right.codEmpresa);
+    if (company != 0) return company;
+    final branch = left.codFilial.compareTo(right.codFilial);
+    return branch != 0 ? branch : left.dataVenda.compareTo(right.dataVenda);
   }
 
   List<ResumoTotalDiarioVendasRow> _mapExecutionToRows(

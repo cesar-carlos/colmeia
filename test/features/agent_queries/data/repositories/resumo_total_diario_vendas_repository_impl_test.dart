@@ -1,11 +1,14 @@
 import 'package:checks/checks.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
+import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_total_diario_vendas_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/resumo_total_diario_vendas_repository_impl.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_total_diario_vendas_filter.dart';
+import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -146,6 +149,183 @@ void main() {
         },
       );
     }
+  });
+
+  group('daily sales range at the SQL limit', () {
+    const limit = AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas;
+    final filter = ResumoTotalDiarioVendasFilter(
+      dataVendaInicio: DateTime(2025),
+      dataVendaFim: DateTime(2025, 12, 31),
+      origem: 'Venda',
+      geraFinanceiro: 'N',
+      preVenda: 'S',
+    );
+    late MemoryAppCacheStore store;
+    late CachingResumoTotalDiarioVendasRepositoryImpl cached;
+    late List<(String, String)> ranges;
+    late AgentQueriesCancelScope scope;
+
+    setUp(() {
+      scope = AgentQueriesCancelScope();
+      store = MemoryAppCacheStore();
+      cached = CachingResumoTotalDiarioVendasRepositoryImpl(
+        delegate: repository,
+        factsStore: HiveAgentQueryFactsStore(store),
+        agentQueriesRepository: agentQueriesRepository,
+        useExecuteBatchForBuckets: true,
+        clock: () => DateTime(2026, 2),
+      );
+      ranges = [];
+    });
+
+    void stubDays({int branches = 22, String? trouble}) {
+      when(
+        () => agentQueriesRepository.executeSql(any(), cancelScope: scope),
+      ).thenAnswer((call) async {
+        final req = call.positionalArguments.single as AgentSqlExecuteRequest;
+        final params = req.namedParams;
+        final from = params['dataVendaInicio']! as String;
+        final to = params['dataVendaFim']! as String;
+        ranges.add((from, to));
+        expect(params['origem'], 'Venda');
+        expect(params['geraFinanceiro'], 'N');
+        expect(params['preVenda'], 'S');
+        expect(req.clientToken, 'token');
+        expect(req.bridgeTimeoutMs, 42000);
+        expect(req.executeOptions?.maxRows, limit);
+        expect(req.skipTransportCache, isTrue);
+        final first = DateTime.parse('${from}T00:00:00Z');
+        final last = DateTime.parse('${to}T00:00:00Z');
+        final days = last.difference(first).inDays + 1;
+        if (trouble == 'cancel' && ranges.length == 2) scope.cancelAll();
+        if (trouble == 'offline' && ranges.length == 3) {
+          return const Failure(NetworkFailure(message: 'offline'));
+        }
+        final total = days * branches;
+        final count = total >= limit
+            ? limit
+            : trouble == 'short'
+            ? 1
+            : total;
+        final rows = List.generate(count, (i) {
+          final day = first.add(Duration(days: i % days));
+          return <String, dynamic>{
+            'CodEmpresa': 1,
+            'CodFilial': total >= limit ? 999 : i ~/ days + 1,
+            'DataVenda': day.toIso8601String().substring(0, 10),
+            'QtdVendas': 1,
+            'ValorTotalDiarioVenda': 10.0,
+          };
+        });
+        return Success(
+          AgentSqlExecutionResult(
+            rows: rows,
+            rowCount: trouble == 'mismatch' ? count + 1 : count,
+          ),
+        );
+      });
+    }
+
+    Future<void> loadYear({bool networkOnly = false, int branches = 22}) async {
+      final result = await cached.load(
+        userId: 'u',
+        agentId: 'a',
+        filter: filter,
+        clientToken: 'token',
+        bridgeTimeoutMs: 42000,
+        cancelScope: scope,
+        cachePolicy: networkOnly
+            ? AgentQueryLoadPolicy.networkOnly
+            : AgentQueryLoadPolicy.defaultLoad,
+      );
+      final rows = result.getOrThrow();
+      expect(rows, hasLength(365 * branches));
+      expect(
+        rows.map((r) => (r.dataVenda, r.codFilial)).toSet(),
+        hasLength(rows.length),
+      );
+      expect(
+        rows.every((r) => r.codFilial >= 1 && r.codFilial <= branches),
+        isTrue,
+      );
+      expect(rows.first.dataVenda, DateTime(2025));
+      expect(rows.last.dataVenda, DateTime(2025, 12, 31));
+      if (!networkOnly) {
+        expect(rows[branches].dataVenda, DateTime(2025, 1, 2));
+      } else {
+        expect(rows[365].codFilial, 2);
+        expect(rows[365].dataVenda, DateTime(2025));
+      }
+    }
+
+    test('recovers 8030 branch-days from two contiguous ranges and reuses every closed day', () async {
+      stubDays();
+      await loadYear();
+      expect(ranges, [
+        ('2025-01-01', '2025-12-31'),
+        ('2025-01-01', '2025-07-01'),
+        ('2025-07-02', '2025-12-31'),
+      ]);
+      expect(
+        store.writes.where((k) => k.contains(':dailySales:')),
+        hasLength(365),
+      );
+      await loadYear();
+      expect(ranges, hasLength(3));
+    });
+
+    test(
+      'splits recursively for network-only reads and preserves SQL order',
+      () async {
+        stubDays(branches: 44);
+        await loadYear(networkOnly: true, branches: 44);
+        expect(ranges, hasLength(7));
+        expect(store.writes, isEmpty);
+      },
+    );
+
+    for (final (problem, expectedCalls, failure) in [
+      ('mismatch', 1, isA<UnknownFailure>()),
+      ('short', 3, isA<UnknownFailure>()),
+      ('offline', 3, isA<NetworkFailure>()),
+      ('cancel', 2, isA<OperationCancelledFailure>()),
+    ]) {
+      test('does not write any part of a failed range ($problem)', () async {
+        stubDays(trouble: problem);
+        final result = await cached.load(
+          userId: 'u',
+          agentId: 'a',
+          filter: filter,
+          clientToken: 'token',
+          bridgeTimeoutMs: 42000,
+          cancelScope: scope,
+          cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+        );
+        expect(result.exceptionOrNull(), failure);
+        expect(ranges, hasLength(expectedCalls));
+        expect(store.writes, isEmpty);
+      });
+    }
+
+    test('a single capped calendar day cannot be split further', () async {
+      stubDays(branches: limit);
+      final result = await repository.load(
+        userId: 'u',
+        agentId: 'a',
+        clientToken: 'token',
+        bridgeTimeoutMs: 42000,
+        cancelScope: scope,
+        filter: ResumoTotalDiarioVendasFilter(
+          dataVendaInicio: DateTime(2024, 2, 29),
+          dataVendaFim: DateTime(2024, 2, 29, 23),
+          origem: 'Venda',
+          geraFinanceiro: 'N',
+          preVenda: 'S',
+        ),
+      );
+      expect(result.exceptionOrNull(), isA<UnknownFailure>());
+      expect(ranges, [('2024-02-29', '2024-02-29')]);
+    });
   });
 
   test('returns validation failure when date range is invalid', () async {

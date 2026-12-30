@@ -17,13 +17,108 @@ import 'package:result_dart/result_dart.dart';
 class ScheduledQueryCapture {
   ScheduledQueryCapture({this.cancelScope});
   final AgentQueriesCancelScope? cancelScope;
-  final queries = <String, dynamic>{};
-  bool incomplete = false;
+  final queries = <String, Map<String, dynamic>>{};
+  bool _invalid = false;
+  final _capped = Set<AgentSqlExecuteRequest>.identity();
+  bool get incomplete => _invalid || _capped.isNotEmpty;
   static final Object _key = Object();
   static ScheduledQueryCapture? get current =>
       Zone.current[_key] as ScheduledQueryCapture?;
   Future<T> run<T>(Future<T> Function() action) =>
       runZoned(action, zoneValues: {_key: this});
+
+  void _record(AgentSqlExecuteRequest request, AgentSqlExecutionResult value) {
+    final limit = request.executeOptions?.maxRows;
+    if (value.rowCount != value.rows.length ||
+        (limit != null && value.rowCount > limit)) {
+      _invalid = true;
+    } else if (value.rowCount == limit) {
+      _capped.add(request);
+    } else if (value.pagination == null) {
+      queries[AgentQueriesRequestKey.build(request)] = {
+        'kind': 'sql',
+        'rows': value.rows,
+        'rowCount': value.rowCount,
+      };
+    }
+  }
+
+  /// Child queries belong only to this retry. Publish them together under
+  /// the original fingerprint, without clearing any other incomplete query.
+  Future<AppResult<List<T>>> recoverRange<T>(
+    AgentSqlExecuteRequest request,
+    Future<AppResult<List<T>>> Function() retry,
+  ) async {
+    final parts = ScheduledQueryCapture(cancelScope: cancelScope);
+    final result = await parts.run(retry);
+    if (result.isError() ||
+        parts.incomplete ||
+        parts.queries.length != 2 ||
+        !_capped.contains(request) ||
+        (cancelScope?.isCancelled ?? false)) {
+      return result;
+    }
+    final rows = <Map<String, dynamic>>[];
+    final counts = <int>[];
+    for (final part in parts.queries.values) {
+      if (part['kind'] != 'sql') return result;
+      rows.addAll(part['rows'] as List<Map<String, dynamic>>);
+      counts.addAll(
+        part['partCounts'] as List<int>? ?? [part['rowCount'] as int],
+      );
+    }
+    final limit = request.executeOptions?.maxRows;
+    if (limit == null ||
+        rows.length != result.getOrThrow().length ||
+        rows.length < limit) {
+      return result;
+    }
+    queries[AgentQueriesRequestKey.build(request)] = {
+      'kind': 'sql',
+      'rows': rows,
+      'rowCount': rows.length,
+      'partCounts': counts,
+    };
+    _capped.remove(request);
+    return result;
+  }
+}
+
+/// Only complete, individually bounded SQL responses can form a larger range.
+final class ScheduledRangeResult extends AgentSqlExecutionResult {
+  ScheduledRangeResult._({required super.rows, required super.rowCount});
+
+  static AgentSqlExecutionResult? _decode(
+    Map<String, dynamic> saved,
+    int? limit,
+  ) {
+    final rows = saved['rows'];
+    final count = saved['rowCount'];
+    if (rows is! List || count is! int || count != rows.length) return null;
+    final counts = saved['partCounts'];
+    if (counts != null) {
+      if (limit == null ||
+          count < limit ||
+          counts is! List ||
+          counts.length < 2) {
+        return null;
+      }
+      var total = 0;
+      for (final size in counts) {
+        if (size is! int || size < 0 || size >= limit) return null;
+        total += size;
+      }
+      if (total != count) return null;
+    } else if (limit != null && count >= limit) {
+      return null;
+    }
+    final decoded = rows
+        .map((r) => Map<String, dynamic>.from(r as Map))
+        .toList();
+    return counts == null
+        ? AgentSqlExecutionResult(rows: decoded, rowCount: count)
+        : ScheduledRangeResult._(rows: decoded, rowCount: count);
+  }
 }
 
 typedef _QueryIndex = Map<(String, String), List<CacheRefreshRecord>>;
@@ -177,11 +272,9 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
         agent: request.trimmedAgentId,
         key: key,
         kind: 'sql',
-        decode: (saved) => AgentSqlExecutionResult(
-          rows: (saved['rows'] as List)
-              .map((r) => Map<String, dynamic>.from(r as Map))
-              .toList(),
-          rowCount: saved['rowCount'] as int,
+        decode: (saved) => ScheduledRangeResult._decode(
+          saved,
+          request.executeOptions?.maxRows,
         ),
       );
       if (cancelScope?.isCancelled ?? false) {
@@ -199,20 +292,7 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
       cancelScope: cancelScope ?? capture?.cancelScope,
     );
     final value = result.getOrNull();
-    if (capture != null &&
-        value != null &&
-        (value.rowCount != value.rows.length ||
-            (request.executeOptions?.maxRows != null &&
-                value.rows.length >= request.executeOptions!.maxRows!))) {
-      capture.incomplete = true;
-    }
-    if (capture != null && value != null && value.pagination == null) {
-      capture.queries[key] = {
-        'kind': 'sql',
-        'rows': value.rows,
-        'rowCount': value.rowCount,
-      };
-    }
+    if (value != null) capture?._record(request, value);
     return result;
   }
 
@@ -285,7 +365,7 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
         commandCount: request.commands.length,
         maxRows: request.options?.maxRows,
       )) {
-        capture.incomplete = true;
+        capture._invalid = true;
         return result;
       }
       capture.queries[key] = {
