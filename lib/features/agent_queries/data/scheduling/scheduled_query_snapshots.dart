@@ -155,8 +155,12 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
   (String, String?)? _indexKey;
   Future<_QueryIndex>? _index;
 
-  Future<_QueryIndex> _queryIndex(String user) async {
+  Future<_QueryIndex> _queryIndex(
+    String user,
+    AgentQueriesCancelScope? scope,
+  ) async {
     final key = (user, await _store.queryIndexRevision(user));
+    if (scope?.isCancelled ?? false) return const {};
     if (_indexKey == key) return _index!;
     _indexKey = key;
     final loading = _index = _buildIndex(user);
@@ -216,13 +220,14 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
   /// check must reach the caller without serving the snapshot or retrying.
   Future<AppResult<T>?> _readSnapshot<T extends Object>({
     required String? user,
+    required AgentQueriesCancelScope? cancelScope,
     required String agent,
     required String key,
     required String kind,
     required T? Function(Map<String, dynamic>) decode,
   }) async {
     try {
-      final value = await _read(user, agent, key, kind, decode);
+      final value = await _read(user, agent, key, kind, decode, cancelScope);
       return value == null ? null : Success(value);
     } on AuthorizationFailure catch (failure) {
       if (user != null) {
@@ -255,15 +260,18 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     String key,
     String kind,
     T? Function(Map<String, dynamic>) decode,
+    AgentQueriesCancelScope? cancelScope,
   ) async {
     if (user == null || !_online()) return null;
-    final records = (await _queryIndex(user))[(agent, key)];
+    final records = (await _queryIndex(user, cancelScope))[(agent, key)];
     if (records == null) return null;
     for (final record in records) {
+      if (cancelScope?.isCancelled ?? false) return null;
       if (!_isCurrent(record, user, agent)) continue;
       final loaded = record.snapshot != null
           ? record
           : await _store.read(user, record.schedule.id);
+      if (cancelScope?.isCancelled ?? false) return null;
       if (loaded?.revision != record.revision) continue;
       final snapshot = loaded?.snapshot;
       if (snapshot == null || snapshot['complete'] != true) continue;
@@ -286,7 +294,10 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
           },
         );
       }
-      if (availability != RefreshAgentAvailability.online) return null;
+      if (availability != RefreshAgentAvailability.online ||
+          (cancelScope?.isCancelled ?? false)) {
+        return null;
+      }
       // Recheck after authorization: logout/edit may have removed this generation.
       final current = await _store.read(
         user,
@@ -319,6 +330,7 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
         !(cancelScope?.isCancelled ?? false)) {
       final snapshot = await _readSnapshot<AgentSqlExecutionResult>(
         user: request.trimmedRequestingUserId,
+        cancelScope: cancelScope,
         agent: request.trimmedAgentId,
         key: key,
         kind: 'sql',
@@ -359,6 +371,7 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
         !(cancelScope?.isCancelled ?? false)) {
       final snapshot = await _readSnapshot<AgentSqlBatchExecutionResult>(
         user: request.trimmedRequestingUserId,
+        cancelScope: cancelScope,
         agent: request.trimmedAgentId,
         key: key,
         kind: 'batch',

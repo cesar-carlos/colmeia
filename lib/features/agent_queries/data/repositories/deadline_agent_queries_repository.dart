@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
+import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_query_snapshots.dart';
 import 'package:colmeia/features/agent_queries/domain/agent_sql_rpc_failure_ui_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_deadline.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_diagnostics.dart';
@@ -33,7 +34,7 @@ class DeadlineAgentQueriesRepository implements AgentQueriesRepository {
   }) => _run(
     totalTimeoutMs: request.totalTimeoutMs,
     bridgeTimeoutMs: request.bridgeTimeoutMs,
-    parent: cancelScope,
+    parent: cancelScope ?? ScheduledQueryCapture.current?.cancelScope,
     execute: (scope) => _delegate.executeSql(request, cancelScope: scope),
   );
 
@@ -44,7 +45,7 @@ class DeadlineAgentQueriesRepository implements AgentQueriesRepository {
   }) => _run(
     totalTimeoutMs: request.totalTimeoutMs,
     bridgeTimeoutMs: request.bridgeTimeoutMs,
-    parent: cancelScope,
+    parent: cancelScope ?? ScheduledQueryCapture.current?.cancelScope,
     execute: (scope) => _delegate.executeSqlBatch(request, cancelScope: scope),
   );
 
@@ -71,46 +72,40 @@ class DeadlineAgentQueriesRepository implements AgentQueriesRepository {
     if (parentRemaining != null && parentRemaining < budget) {
       budget = parentRemaining;
     }
-    final scope =
-        AgentQueriesCancelScope(
-            traceId: parent?.traceId,
-            skipScheduledSnapshots: parent?.skipScheduledSnapshots ?? false,
-            deadline: AgentQueryDeadline(budget),
-            progressObserver: parent?.progressObserver,
-            diagnostics:
-                parent?.diagnostics ??
-                (_diagnosticsEnabled ? AgentQueryDiagnostics() : null),
-          )
-          ..relayCancelHandler = parent?.relayCancelHandler
-          ..socketRpcCancelHandler = parent?.socketRpcCancelHandler
-          ..streamingSqlCancelHandler = parent?.streamingSqlCancelHandler;
+    final scope = AgentQueriesCancelScope.forDeadline(
+      parent: parent,
+      deadline: AgentQueryDeadline(budget),
+      diagnostics:
+          parent?.diagnostics ??
+          (_diagnosticsEnabled ? AgentQueryDiagnostics() : null),
+    );
     _bindCancelScope?.call(scope);
     final stopped = Completer<AppResult<T>>();
-    final unregister = parent?.registerLocalCancellation(() {
-      if (!stopped.isCompleted) {
-        stopped.complete(const Failure(OperationCancelledFailure()));
-      }
-      scope.cancelAll();
-    });
-    final timer = Timer(budget, () {
-      if (!stopped.isCompleted) {
-        stopped.complete(
-          Failure(
-            NetworkFailure(
-              message: 'Agent query total deadline exceeded',
-              isTransient: false,
-              context: {
-                AgentSqlRpcFailureUiKey.field:
-                    AgentSqlRpcFailureUiKey.transportTimeout,
-                'deadlineExceeded': true,
-                'totalTimeoutMs': budget.inMilliseconds,
-              },
-            ),
-          ),
-        );
-      }
-      scope.cancelAll();
-    });
+    void stop(AppFailure reason) {
+      if (stopped.isCompleted) return;
+      stopped.complete(Failure(reason));
+      scope.cancelAll(reason: reason);
+    }
+
+    final unregister = parent?.registerLocalCancellation(
+      () =>
+          stop(parent.cancellationFailure ?? const OperationCancelledFailure()),
+    );
+    final timer = Timer(
+      budget,
+      () => stop(
+        NetworkFailure(
+          message: 'Agent query total deadline exceeded',
+          isTransient: false,
+          context: {
+            AgentSqlRpcFailureUiKey.field:
+                AgentSqlRpcFailureUiKey.transportTimeout,
+            'deadlineExceeded': true,
+            'totalTimeoutMs': budget.inMilliseconds,
+          },
+        ),
+      ),
+    );
     try {
       if (scope.isCancelled) {
         return const Failure(OperationCancelledFailure());

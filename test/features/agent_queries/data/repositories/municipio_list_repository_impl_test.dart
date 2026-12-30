@@ -43,6 +43,36 @@ void main() {
     verifyNever(() => agentQueriesRepository.executeSql(any()));
   });
 
+  test(
+    'only accepts a positive total without CodMunicipio beyond the last row',
+    () async {
+      when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
+        (_) async => const Success(
+          AgentSqlExecutionResult(
+            rows: [
+              {'TotalCount': 2, 'CodMunicipio': null},
+            ],
+            rowCount: 1,
+          ),
+        ),
+      );
+      final first = await repository.loadPage(
+        userId: 'user',
+        agentId: 'agent',
+        filter: const MunicipioListFilter(pageSize: 2),
+      );
+      expect(first.exceptionOrNull(), isA<UnknownFailure>());
+
+      final beyond = await repository.loadPage(
+        userId: 'user',
+        agentId: 'agent',
+        filter: const MunicipioListFilter(page: 2, pageSize: 2),
+      );
+      expect(beyond.getOrThrow().items, isEmpty);
+      expect(beyond.getOrThrow().totalCount, 2);
+    },
+  );
+
   test('total zero returns empty items in one execute', () async {
     when(
       () => agentQueriesRepository.executeSql(any()),
@@ -77,8 +107,10 @@ void main() {
     ).thenAnswer(
       (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
         AgentSqlExecutionResult(
-          rows: <Map<String, dynamic>>[],
-          rowCount: 0,
+          rows: [
+            {'TotalCount': 0},
+          ],
+          rowCount: 1,
         ),
       ),
     );

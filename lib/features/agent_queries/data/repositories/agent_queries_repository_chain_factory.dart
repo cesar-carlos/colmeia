@@ -10,6 +10,7 @@ import 'package:colmeia/features/agent_queries/data/repositories/gated_agent_que
 import 'package:colmeia/features/agent_queries/data/repositories/metrics_agent_queries_repository.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/rest_inflight_agent_queries_repository.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/retrying_agent_queries_repository.dart';
+import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_query_snapshots.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_sql_execution_eligibility_port.dart';
@@ -51,6 +52,8 @@ abstract final class AgentQueriesRepositoryChainFactory {
     int agentSqlRestMaxWaitersPerAgent = 16,
     Duration agentSqlRestAcquireWait = const Duration(seconds: 5),
     void Function(AgentQueriesCancelScope)? bindCancelScope,
+    ScheduledQuerySnapshots Function(AgentQueriesRepository)?
+    scheduledSnapshots,
     bool diagnosticsEnabled = false,
   }) {
     final base = AgentQueriesRepositoryImpl(remoteDataSource);
@@ -79,11 +82,7 @@ abstract final class AgentQueriesRepositoryChainFactory {
     );
 
     final coalescing = CoalescingAgentQueriesRepository(
-      delegate: DeadlineAgentQueriesRepository(
-        delegate: retrying,
-        bindCancelScope: bindCancelScope,
-        diagnosticsEnabled: diagnosticsEnabled,
-      ),
+      delegate: retrying,
     );
 
     final caching = CachingAgentQueriesRepository(
@@ -103,12 +102,19 @@ abstract final class AgentQueriesRepositoryChainFactory {
       eligibility: eligibility,
     );
 
+    final repository = DeadlineAgentQueriesRepository(
+      delegate: scheduledSnapshots?.call(gated) ?? gated,
+      bindCancelScope: bindCancelScope,
+      diagnosticsEnabled: diagnosticsEnabled,
+    );
+
     final decorators = <String>[
+      'DeadlineAgentQueriesRepository',
+      if (scheduledSnapshots != null) 'ScheduledQuerySnapshots',
       'GatedAgentQueriesRepository',
       'CircuitBreakerAgentQueriesRepository',
       'CachingAgentQueriesRepository',
       'CoalescingAgentQueriesRepository',
-      'DeadlineAgentQueriesRepository',
       'RetryingAgentQueriesRepository',
       'AdaptiveTimeoutAgentQueriesRepository',
       'MetricsAgentQueriesRepository',
@@ -118,7 +124,7 @@ abstract final class AgentQueriesRepositoryChainFactory {
     ];
 
     return AgentQueriesRepositoryChain(
-      repository: gated,
+      repository: repository,
       decorators: decorators,
       metricsRepository: metrics,
       cachingRepository: caching,

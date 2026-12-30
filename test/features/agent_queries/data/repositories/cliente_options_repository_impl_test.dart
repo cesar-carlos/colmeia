@@ -32,6 +32,99 @@ void main() {
     repository = ClienteOptionsRepositoryImpl(agentQueriesRepository);
   });
 
+  Map<String, dynamic> customer(int id, {num total = 2}) => {
+    'TotalCount': total,
+    'CodCliente': id,
+    'NomeCliente': 'Customer $id',
+    'NomeMunicipio': 'Curitiba',
+    'UFMunicipio': 'PR',
+  };
+
+  void respond(List<Map<String, dynamic>> rows, {int? rowCount}) {
+    when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
+      (_) async => Success(
+        AgentSqlExecutionResult(
+          rows: rows,
+          rowCount: rowCount ?? rows.length,
+        ),
+      ),
+    );
+  }
+
+  for (final entry in <String, List<Map<String, dynamic>>>{
+    'missing total row': [],
+    'empty first page with matches': [
+      {'TotalCount': 3, 'CodCliente': null},
+    ],
+    'truncated first page': [customer(1)],
+    'null code among valid rows': [
+      customer(1),
+      {'TotalCount': 2},
+    ],
+    'conflicting totals': [customer(1), customer(2, total: 3)],
+    'negative total': [
+      {'TotalCount': -1},
+    ],
+    'fractional total': [customer(1, total: 1.5)],
+    'customer with zero total': [customer(1, total: 0)],
+    'duplicate empty rows': [
+      {'TotalCount': 0},
+      {'TotalCount': 0},
+    ],
+    'more rows than requested': [
+      customer(1, total: 3),
+      customer(2, total: 3),
+      customer(3, total: 3),
+    ],
+  }.entries) {
+    test(
+      'rejects ${entry.key} instead of returning partial customers',
+      () async {
+        respond(entry.value);
+        final result = await repository.loadPage(
+          userId: 'user',
+          agentId: 'agent',
+          filter: const ClienteOptionsFilter(pageSize: 2),
+        );
+
+        expect(result.exceptionOrNull(), isA<UnknownFailure>());
+        verify(() => agentQueriesRepository.executeSql(any())).called(1);
+      },
+    );
+  }
+
+  test('rejects inconsistent transport row counts', () async {
+    respond([customer(1, total: 1)], rowCount: 2);
+    final result = await repository.loadPage(
+      userId: 'user',
+      agentId: 'agent',
+      filter: const ClienteOptionsFilter(),
+    );
+    expect(result.exceptionOrNull(), isA<UnknownFailure>());
+  });
+
+  test('maps a short final page and keeps the total beyond it', () async {
+    respond([customer(3, total: 3)]);
+    final last = await repository.loadPage(
+      userId: 'user',
+      agentId: 'agent',
+      filter: const ClienteOptionsFilter(page: 2, pageSize: 2),
+    );
+    expect(last.getOrThrow().items.single.codCliente, 3);
+    expect(last.getOrThrow().totalCount, 3);
+
+    respond([
+      {'totalcount': '3', 'codcliente': null},
+    ]);
+    final beyond = await repository.loadPage(
+      userId: 'user',
+      agentId: 'agent',
+      filter: const ClienteOptionsFilter(page: 3, pageSize: 2),
+    );
+    expect(beyond.getOrThrow().items, isEmpty);
+    expect(beyond.getOrThrow().totalCount, 3);
+  });
+
   test('returns validation failure when page is invalid', () async {
     final result = await repository.loadPage(
       userId: 'user-1',
@@ -89,16 +182,9 @@ void main() {
   test(
     'single execute sends pagedQuery, pagination and search params',
     () async {
-      when(
-        () => agentQueriesRepository.executeSql(any()),
-      ).thenAnswer(
-        (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
-          AgentSqlExecutionResult(
-            rows: <Map<String, dynamic>>[],
-            rowCount: 0,
-          ),
-        ),
-      );
+      respond([
+        {'TotalCount': 0},
+      ]);
 
       await repository.loadPage(
         userId: 'user-1',
@@ -133,16 +219,9 @@ void main() {
   );
 
   test('blank searchTerm sends match-all varchar searchPattern', () async {
-    when(
-      () => agentQueriesRepository.executeSql(any()),
-    ).thenAnswer(
-      (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
-        AgentSqlExecutionResult(
-          rows: <Map<String, dynamic>>[],
-          rowCount: 0,
-        ),
-      ),
-    );
+    respond([
+      {'TotalCount': 0},
+    ]);
 
     await repository.loadPage(
       userId: 'user-1',
@@ -161,16 +240,9 @@ void main() {
   });
 
   test('searchTerm escapes LIKE metacharacters', () async {
-    when(
-      () => agentQueriesRepository.executeSql(any()),
-    ).thenAnswer(
-      (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
-        AgentSqlExecutionResult(
-          rows: <Map<String, dynamic>>[],
-          rowCount: 0,
-        ),
-      ),
-    );
+    respond([
+      {'TotalCount': 0},
+    ]);
 
     await repository.loadPage(
       userId: 'user-1',

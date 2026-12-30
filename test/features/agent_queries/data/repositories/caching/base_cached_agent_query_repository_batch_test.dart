@@ -6,6 +6,8 @@ import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_parcelas_mensal_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_total_diario_vendas_cache_strategy.dart';
+import 'package:colmeia/features/agent_queries/data/datasources/agent_queries_remote_datasource.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_parcelas_mensal_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/caching_resumo_total_diario_vendas_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/resumo_parcelas_mensal_repository_impl.dart';
@@ -31,6 +33,8 @@ import '../../facts/memory_agent_query_facts_store.dart';
 
 class _MockAgentQueriesRepository extends Mock
     implements AgentQueriesRepository {}
+
+class _Remote extends Mock implements AgentQueriesRemoteDataSource {}
 
 class _CountingDelegate implements ResumoTotalDiarioVendasRepository {
   List<ResumoTotalDiarioVendasRow>? rangeRows;
@@ -124,6 +128,62 @@ void main() {
       useExecuteBatchForBuckets: true,
     );
   });
+
+  for (final (bridgeMs, sqlMs) in [
+    (90000, 90000),
+    (300000, 300000),
+    (300001, 300000),
+    (360000, 300000),
+  ]) {
+    test(
+      'bucket batch preserves bridge $bridgeMs and sends SQL $sqlMs',
+      () async {
+        final remote = _Remote();
+        when(() => remote.postSqlExecuteBatch(any())).thenAnswer(
+          (_) async => {
+            'response': {
+              'success': true,
+              'item': {
+                'success': true,
+                'result': {
+                  'items': [
+                    {'index': 0, 'ok': true, 'rows': <Object>[]},
+                  ],
+                },
+              },
+            },
+          },
+        );
+        final repository = CachingResumoTotalDiarioVendasRepositoryImpl(
+          delegate: delegate,
+          factsStore: memoryAgentQueryFactsStore(),
+          agentQueriesRepository: AgentQueriesRepositoryImpl(remote),
+          clock: () => clock,
+          useExecuteBatchForBuckets: true,
+        );
+
+        final result = await repository.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: clock,
+            dataVendaFim: clock,
+          ),
+          bridgeTimeoutMs: bridgeMs,
+        );
+
+        expect(result.getOrThrow(), isEmpty);
+        final request =
+            verify(() => remote.postSqlExecuteBatch(captureAny()))
+                    .captured
+                    .single
+                as AgentSqlExecuteBatchRequest;
+        expect(request.bridgeTimeoutMs, bridgeMs);
+        expect(request.options?.sqlTimeoutMs, sqlMs);
+        expect(delegate.loadCount, 0);
+      },
+    );
+  }
 
   test('invalid flags stop range and batch execution before SQL', () async {
     final result = await cachingRepo.load(

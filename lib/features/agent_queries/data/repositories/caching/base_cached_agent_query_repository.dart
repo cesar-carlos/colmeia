@@ -23,6 +23,7 @@ import 'package:colmeia/features/agent_queries/domain/cache/consolidation_storag
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_cache_invalidate_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_bridge_limits.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
@@ -634,7 +635,10 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         clientToken: clientToken,
         bridgeTimeoutMs: effectiveBridgeTimeoutMs,
         options: AgentSqlReadOnlyBatchOptions.dashboard(
-          sqlTimeoutMs: effectiveBridgeTimeoutMs,
+          sqlTimeoutMs: math.min(
+            effectiveBridgeTimeoutMs,
+            AgentSqlBridgeLimits.sqlTimeoutMsMax,
+          ),
           maxRows: batchSupport.batchMaxRows,
         ),
         skipTransportCache: batchSupport.bypassTransportCache(networkPolicy),

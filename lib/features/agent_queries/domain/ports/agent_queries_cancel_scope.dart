@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/socket/relay/relay_command_dispatcher.dart';
 import 'package:colmeia/core/socket/socket_command_dispatcher.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_deadline.dart';
@@ -32,7 +33,26 @@ class AgentQueriesCancelScope {
     this.diagnostics,
     this.progressObserver,
     this.skipScheduledSnapshots = false,
-  }) : traceId = traceId ?? const Uuid().v4();
+  }) : traceId = traceId ?? const Uuid().v4(),
+       _anonymous = false;
+
+  /// A deadline needs a transport trace even for calls without a UI scope.
+  /// Its generated trace must not prevent those calls from sharing SQL.
+  AgentQueriesCancelScope.forDeadline({
+    required AgentQueriesCancelScope? parent,
+    required this.deadline,
+    this.diagnostics,
+  }) : traceId = parent?.traceId ?? const Uuid().v4(),
+       _anonymous = parent == null,
+       skipScheduledSnapshots = parent?.skipScheduledSnapshots ?? false,
+       progressObserver = parent?.progressObserver {
+    relayCancelHandler = parent?.relayCancelHandler;
+    socketRpcCancelHandler = parent?.socketRpcCancelHandler;
+    streamingSqlCancelHandler = parent?.streamingSqlCancelHandler;
+  }
+
+  final bool _anonymous;
+  String? get coalescingTraceId => _anonymous ? null : traceId;
 
   /// Correlates all SQL commands issued under this load (relay `meta.trace_id`).
   final String traceId;
@@ -60,7 +80,8 @@ class AgentQueriesCancelScope {
     }
   }
 
-  bool _cancelled = false;
+  AppFailure? _cancellationFailure;
+  AppFailure? get cancellationFailure => _cancellationFailure;
   final Set<String> _pendingRelayClientRequestIds = <String>{};
   final Set<String> _pendingSocketRpcIds = <String>{};
   final Set<void Function()> _pendingRestCancellations = <void Function()>{};
@@ -79,7 +100,7 @@ class AgentQueriesCancelScope {
   streamingSqlCancelHandler;
 
   void trackRelayPending(String clientRequestId) {
-    if (_cancelled) {
+    if (isCancelled) {
       return;
     }
     _pendingRelayClientRequestIds.add(clientRequestId);
@@ -90,7 +111,7 @@ class AgentQueriesCancelScope {
   }
 
   void trackSocketPending(String rpcId) {
-    if (_cancelled) {
+    if (isCancelled) {
       return;
     }
     _pendingSocketRpcIds.add(rpcId);
@@ -102,7 +123,7 @@ class AgentQueriesCancelScope {
 
   /// Fail-fast pending REST bridge POSTs (Dio HTTP cancellation).
   void trackRestPending(void Function() cancelRequest) {
-    if (_cancelled) {
+    if (isCancelled) {
       return;
     }
     _pendingRestCancellations.add(cancelRequest);
@@ -115,7 +136,7 @@ class AgentQueriesCancelScope {
   /// Registers a hub stream id once known. Repeated observations of the same
   /// agent/stream pair are idempotent.
   void trackStreamingSql(AgentStreamingSqlCancelTarget target) {
-    if (_cancelled) {
+    if (isCancelled) {
       return;
     }
     _streamingCancelTargets.putIfAbsent(_streamingKey(target), () => target);
@@ -143,7 +164,7 @@ class AgentQueriesCancelScope {
   /// If the scope is already cancelled, [onCancel] runs immediately and the
   /// returned disposer is a no-op.
   void Function() registerLocalCancellation(void Function() onCancel) {
-    if (_cancelled) {
+    if (isCancelled) {
       onCancel();
       return _noop;
     }
@@ -158,11 +179,11 @@ class AgentQueriesCancelScope {
     };
   }
 
-  void cancelAll() {
-    if (_cancelled) {
+  void cancelAll({AppFailure reason = const OperationCancelledFailure()}) {
+    if (isCancelled) {
       return;
     }
-    _cancelled = true;
+    _cancellationFailure = reason;
     diagnostics?.cancelled = true;
     final relayIds = List<String>.of(
       _pendingRelayClientRequestIds,
@@ -202,7 +223,7 @@ class AgentQueriesCancelScope {
     }
   }
 
-  bool get isCancelled => _cancelled;
+  bool get isCancelled => _cancellationFailure != null;
 
   static String _streamingKey(AgentStreamingSqlCancelTarget target) =>
       '${target.agentId}|${target.streamId}';

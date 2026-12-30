@@ -88,8 +88,14 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
     required String operation,
     required Future<AppResult<T>> Function() execute,
   }) {
+    final cancelled = cancelScope?.cancellationFailure;
+    if (cancelled != null) return Future.value(Failure(cancelled));
     final queries = pending.putIfAbsent(key, _Queries<T>.new);
-    final scope = (bypass, cancelScope?.traceId, cancelScope?.progressObserver);
+    final scope = (
+      bypass,
+      cancelScope?.coalescingTraceId,
+      cancelScope?.progressObserver,
+    );
     final existing = queries.latest;
     if (existing != null && queries.scope == scope) {
       _coalescedCount++;
@@ -121,6 +127,13 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
       if (queries.active.isEmpty) pending.remove(key);
     }
 
+    // A transport may ignore cancellation. Detach the expired request now
+    // so the next caller cannot join it while waiting for a late reply.
+    final unregister = cancelScope?.registerLocalCancellation(() {
+      if (shared.isCompleted) return;
+      finish();
+      shared.complete(Failure(cancelScope.cancellationFailure!));
+    });
     unawaited(
       Future.sync(execute).then<void>(
         (value) {
@@ -135,7 +148,9 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
         },
       ),
     );
-    return shared.future;
+    return unregister == null
+        ? shared.future
+        : shared.future.whenComplete(unregister);
   }
 
   /// Detach old work immediately. A late reply cannot complete a new request.

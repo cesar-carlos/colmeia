@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:colmeia/core/cache/app_cache_store.dart';
@@ -48,6 +49,7 @@ import 'package:colmeia/features/client_agents/domain/entities/client_approved_a
 import 'package:colmeia/features/client_agents/domain/repositories/agent_client_token_reader.dart';
 import 'package:colmeia/features/client_agents/domain/repositories/client_agents_repository.dart';
 import 'package:colmeia/features/pwa/application/pwa_package_service.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -123,6 +125,61 @@ void main() {
     when(() => presence.reconcile('user', 'agent'))
         .thenAnswer((_) async => RefreshAgentAvailability.online);
   });
+  test(
+    'registered SQL and batch deadlines cover the scheduled index lookup',
+    () {
+      dotenv.loadFromString(envString: 'USE_FAKE_BACKEND=true');
+      addTearDown(dotenv.clean);
+      final getIt = GetIt.asNewInstance();
+      addTearDown(getIt.reset);
+      final platform = _Platform();
+      when(() => platform.online).thenReturn(true);
+      getIt
+        ..registerSingleton<CacheRefreshScheduleRepository>(store)
+        ..registerSingleton<CacheRefreshPresence>(presence)
+        ..registerSingleton<PwaPlatform>(platform)
+        ..registerSingleton<ClientAgentsRepository>(_ApprovedAgents());
+      registerInjectorAgentQueries(getIt);
+      final sql = getIt<AgentQueriesRepository>();
+
+      fakeAsync((time) {
+        final blocked = Completer<String?>();
+        when(() => store.queryIndexRevision('user'))
+            .thenAnswer((_) => blocked.future);
+        final failures = <AppFailure?>[];
+        unawaited(
+          sql
+              .executeSql(request.copyWith(totalTimeoutMs: 1000))
+              .then<void>((value) => failures.add(value.exceptionOrNull())),
+        );
+        unawaited(
+          sql
+              .executeSqlBatch(
+                const AgentSqlExecuteBatchRequest(
+                  agentId: 'agent',
+                  requestingUserId: 'user',
+                  totalTimeoutMs: 1000,
+                  commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT 1')],
+                ),
+              )
+              .then<void>((value) => failures.add(value.exceptionOrNull())),
+        );
+        time.elapse(const Duration(seconds: 1));
+        expect(failures, hasLength(2));
+        for (final failure in failures) {
+          expect(failure?.context['deadlineExceeded'], isTrue);
+        }
+        blocked.complete(null);
+        time.flushMicrotasks();
+        verifyNever(() => store.list('user'));
+        final cache = getIt<AgentQueriesRepositoryChain>().cachingRepository;
+        expect(cache.cacheMisses, 0);
+        expect(cache.batchCacheMisses, 0);
+        expect(time.nonPeriodicTimerCount, 0);
+      });
+    },
+  );
+
   test(
     'capture forces transport refresh and propagates cancellation',
     () async {

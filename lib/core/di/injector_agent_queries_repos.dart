@@ -21,6 +21,16 @@ void _registerAgentQueriesRepositoryChain(GetIt getIt) {
         diagnosticsEnabled: AppEnvironment.socketRequestServerTimingsEnabled,
         bindCancelScope: (scope) =>
             wireAgentQueriesCancelScopeHandlers(getIt, scope),
+        scheduledSnapshots: getIt.isRegistered<CacheRefreshScheduleRepository>()
+            ? (delegate) => ScheduledQuerySnapshots(
+                delegate,
+                getIt<CacheRefreshScheduleRepository>(),
+                getIt<CacheRefreshPresence>(),
+                () => getIt<PwaPlatform>().online,
+                onRevoked: (user, agent) => getIt<CacheRefreshCoordinator>()
+                    .revokeAgentAccess(user, agent),
+              )
+            : null,
       );
 
       final cache = chain.cachingRepository;
@@ -46,16 +56,7 @@ void _registerAgentQueriesRepositoryChain(GetIt getIt) {
       () => getIt<AgentQueriesRepositoryChain>().metricsRepository,
     )
     ..registerLazySingleton<AgentQueriesRepository>(
-      () => getIt.isRegistered<CacheRefreshScheduleRepository>()
-          ? ScheduledQuerySnapshots(
-              getIt<AgentQueriesRepositoryChain>().repository,
-              getIt<CacheRefreshScheduleRepository>(),
-              getIt<CacheRefreshPresence>(),
-              () => getIt<PwaPlatform>().online,
-              onRevoked: (user, agent) => getIt<CacheRefreshCoordinator>()
-                  .revokeAgentAccess(user, agent),
-            )
-          : getIt<AgentQueriesRepositoryChain>().repository,
+      () => getIt<AgentQueriesRepositoryChain>().repository,
     );
 }
 

@@ -42,6 +42,36 @@ void main() {
     verifyNever(() => agentQueriesRepository.executeSql(any()));
   });
 
+  test(
+    'only accepts a positive total without CodFornecedor beyond the last row',
+    () async {
+      when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
+        (_) async => const Success(
+          AgentSqlExecutionResult(
+            rows: [
+              {'TotalCount': 2, 'CodFornecedor': null},
+            ],
+            rowCount: 1,
+          ),
+        ),
+      );
+      final first = await repository.loadPage(
+        userId: 'user',
+        agentId: 'agent',
+        filter: const FornecedorOptionsFilter(pageSize: 2),
+      );
+      expect(first.exceptionOrNull(), isA<UnknownFailure>());
+
+      final beyond = await repository.loadPage(
+        userId: 'user',
+        agentId: 'agent',
+        filter: const FornecedorOptionsFilter(page: 2, pageSize: 2),
+      );
+      expect(beyond.getOrThrow().items, isEmpty);
+      expect(beyond.getOrThrow().totalCount, 2);
+    },
+  );
+
   test('total zero returns empty items in one execute', () async {
     when(
       () => agentQueriesRepository.executeSql(any()),
@@ -75,7 +105,12 @@ void main() {
         () => agentQueriesRepository.executeSql(any()),
       ).thenAnswer(
         (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
-          AgentSqlExecutionResult(rows: <Map<String, dynamic>>[], rowCount: 0),
+          AgentSqlExecutionResult(
+            rows: [
+              {'TotalCount': 0},
+            ],
+            rowCount: 1,
+          ),
         ),
       );
 
@@ -126,7 +161,12 @@ void main() {
         () => agentQueriesRepository.executeSql(any()),
       ).thenAnswer(
         (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
-          AgentSqlExecutionResult(rows: <Map<String, dynamic>>[], rowCount: 0),
+          AgentSqlExecutionResult(
+            rows: [
+              {'TotalCount': 0},
+            ],
+            rowCount: 1,
+          ),
         ),
       );
 
@@ -152,7 +192,12 @@ void main() {
       () => agentQueriesRepository.executeSql(any()),
     ).thenAnswer(
       (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
-        AgentSqlExecutionResult(rows: <Map<String, dynamic>>[], rowCount: 0),
+        AgentSqlExecutionResult(
+          rows: [
+            {'TotalCount': 0},
+          ],
+          rowCount: 1,
+        ),
       ),
     );
 
