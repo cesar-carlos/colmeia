@@ -33,6 +33,8 @@ class PendingClientAgentActionsSyncOutcomeBuilder {
   Set<String> get successfulActionIds =>
       Set<String>.unmodifiable(_successfulActionIds);
 
+  bool succeeded(String actionId) => _successfulActionIds.contains(actionId);
+
   Set<String> get successfulRemoveAccessAgentIds =>
       Set<String>.unmodifiable(_successfulRemoveAccessAgentIds);
 

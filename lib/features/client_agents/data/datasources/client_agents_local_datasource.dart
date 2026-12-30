@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/cache/app_kv_cache_key_prefixes.dart';
+import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/client_agents/data/models/agent_catalog_record_dto.dart';
 import 'package:colmeia/features/client_agents/data/models/client_access_requests_response_dto.dart';
@@ -273,29 +274,74 @@ class ClientAgentsLocalDataSource {
   Future<List<PendingAgentAction>> readPendingActions({
     required String userId,
   }) async {
-    final json = await _readMap(_pendingActionsKey(userId));
-    if (json == null) {
-      return const <PendingAgentAction>[];
+    try {
+      final raw = await _readPendingValue(_pendingActionsKey(userId));
+      if (raw == null) return const [];
+      final json = jsonDecode(raw);
+      if (json is! Map<String, dynamic> || json['items'] is! List) {
+        throw const FormatException('Invalid pending actions payload');
+      }
+      final items = json['items'] as List<dynamic>;
+      final ids = <String>{};
+      final agentIds = <String>{};
+      return items
+          .map((item) {
+            final action = PendingAgentActionDto.fromJson(
+              item as Map<String, dynamic>,
+            ).toEntity();
+            if (action.id.trim().isEmpty ||
+                action.agentId.trim().isEmpty ||
+                !ids.add(action.id) ||
+                !agentIds.add(action.agentId)) {
+              throw const FormatException('Invalid pending action identity');
+            }
+            return action;
+          })
+          .toList(growable: false);
+    } on Object catch (error, stackTrace) {
+      throw StorageFailure(
+        message: 'Unable to read the pending agent action queue',
+        cause: error,
+        stackTrace: stackTrace,
+      );
     }
-    final rawItems = json['items'] as List<dynamic>? ?? const <dynamic>[];
-    return rawItems
-        .whereType<Map<String, dynamic>>()
-        .map(PendingAgentActionDto.fromJson)
-        .map((dto) => dto.toEntity())
-        .toList(growable: false);
+  }
+
+  Future<String?> _readPendingValue(String key) {
+    final store = _cacheStore;
+    return store is CheckedAppCacheStore
+        ? store.getStringOrThrow(key)
+        : store.getString(key);
   }
 
   Future<void> savePendingActions({
     required String userId,
     required List<PendingAgentAction> actions,
-  }) {
-    final payload = <String, Object?>{
-      'items': actions
-          .map(PendingAgentActionDto.fromEntity)
-          .map((dto) => dto.toJson())
-          .toList(growable: false),
-    };
-    return _writeMap(_pendingActionsKey(userId), payload);
+  }) async {
+    final key = _pendingActionsKey(userId);
+    try {
+      final encoded = jsonEncode({
+        'items': [
+          for (final action in actions)
+            PendingAgentActionDto.fromEntity(action).toJson(),
+        ],
+      });
+      final store = _cacheStore;
+      if (store is CheckedAppCacheStore) {
+        await store.putStringOrThrow(key: key, value: encoded);
+      } else {
+        await store.putString(key: key, value: encoded);
+      }
+      if (await _readPendingValue(key) != encoded) {
+        throw StateError('Pending action write could not be verified');
+      }
+    } on Object catch (error, stackTrace) {
+      throw StorageFailure(
+        message: 'Unable to persist the pending agent action queue',
+        cause: error,
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   Future<Map<String, dynamic>?> _readMap(String key) async {

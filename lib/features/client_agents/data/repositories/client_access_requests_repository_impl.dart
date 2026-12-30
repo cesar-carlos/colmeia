@@ -6,6 +6,7 @@ import 'package:colmeia/features/client_agents/data/datasources/client_agents_lo
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_remote_datasource.dart';
 import 'package:colmeia/features/client_agents/data/repositories/client_agents_repository_cache_support.dart';
 import 'package:colmeia/features/client_agents/data/repositories/client_agents_response_mappers.dart';
+import 'package:colmeia/features/client_agents/data/sync/pending_client_agent_actions_queue.dart';
 import 'package:colmeia/features/client_agents/data/sync/pending_client_agent_actions_synchronizer.dart';
 import 'package:colmeia/features/client_agents/data/validation/client_agents_id_validators.dart';
 import 'package:colmeia/features/client_agents/domain/client_agents_failure_ui_key.dart';
@@ -17,6 +18,7 @@ import 'package:colmeia/features/client_agents/domain/entities/pending_agent_act
 import 'package:colmeia/features/client_agents/domain/entities/sync_pending_agent_actions_result.dart';
 import 'package:colmeia/features/client_agents/domain/repositories/client_access_requests_repository.dart';
 import 'package:result_dart/result_dart.dart';
+import 'package:uuid/uuid.dart';
 
 class ClientAccessRequestsRepositoryImpl
     implements ClientAccessRequestsRepository {
@@ -146,20 +148,18 @@ class ClientAccessRequestsRepositoryImpl
     }
     return withRepositoryErrorMappingNoCache<Unit>(
       action: () async {
-        final actions = await _localDataSource.readPendingActions(
+        await _localDataSource.updatePendingActions(
           userId: userId,
+          update: (actions) {
+            final updated = actions
+                .where(
+                  (action) =>
+                      !_shouldDiscardRequestAccessAction(action, agentIds),
+                )
+                .toList(growable: false);
+            return updated.length == actions.length ? actions : updated;
+          },
         );
-        final updated = actions
-            .where(
-              (action) => !_shouldDiscardRequestAccessAction(action, agentIds),
-            )
-            .toList(growable: false);
-        if (updated.length != actions.length) {
-          await _localDataSource.savePendingActions(
-            userId: userId,
-            actions: updated,
-          );
-        }
         return unit;
       },
       fallbackMessage: 'Unable to discard queued request-access actions',
@@ -268,17 +268,13 @@ class ClientAccessRequestsRepositoryImpl
   }) {
     return withRepositoryErrorMappingNoCache<Unit>(
       action: () async {
-        final actions = await _localDataSource.readPendingActions(
+        await _localDataSource.updatePendingActions(
           userId: userId,
-        );
-        final updated = _enqueueActions(
-          currentActions: actions,
-          agentIds: agentIds,
-          type: type,
-        );
-        await _localDataSource.savePendingActions(
-          userId: userId,
-          actions: updated,
+          update: (actions) => _enqueueActions(
+            currentActions: actions,
+            agentIds: agentIds,
+            type: type,
+          ),
         );
         return unit;
       },
@@ -297,41 +293,29 @@ class ClientAccessRequestsRepositoryImpl
     required Set<String> agentIds,
     required PendingAgentActionType type,
   }) {
-    final updated = List<PendingAgentAction>.from(currentActions);
+    final byAgent = {
+      for (final action in currentActions) action.agentId: action,
+    };
+    var changed = false;
     for (final rawAgentId in agentIds) {
       final agentId = rawAgentId.trim();
       if (agentId.isEmpty) {
         continue;
       }
-      final sameIndex = updated.indexWhere((action) {
-        return action.agentId == agentId && action.type == type;
-      });
-      if (sameIndex != -1) {
-        continue;
-      }
-
-      final oppositeType = type == PendingAgentActionType.requestAccess
-          ? PendingAgentActionType.removeAccess
-          : PendingAgentActionType.requestAccess;
-      final oppositeIndex = updated.indexWhere((action) {
-        return action.agentId == agentId && action.type == oppositeType;
-      });
-      if (oppositeIndex != -1) {
-        updated.removeAt(oppositeIndex);
-      }
-
-      updated.add(
-        PendingAgentAction(
-          id: '${type.name}_$agentId',
-          agentId: agentId,
-          type: type,
-          state: PendingAgentActionState.queued,
-          createdAt: DateTime.now(),
-          attemptCount: 0,
-        ),
+      if (byAgent[agentId]?.type == type) continue;
+      changed = true;
+      byAgent.remove(agentId);
+      byAgent[agentId] = PendingAgentAction(
+        // Reversing an action twice must not reuse the in-flight identity.
+        id: const Uuid().v4(),
+        agentId: agentId,
+        type: type,
+        state: PendingAgentActionState.queued,
+        createdAt: DateTime.now(),
+        attemptCount: 0,
       );
     }
-    return updated;
+    return changed ? byAgent.values.toList(growable: false) : currentActions;
   }
 
   Future<void> _refreshSnapshotsAfterSync({

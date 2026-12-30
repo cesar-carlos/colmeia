@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_ports.dart';
@@ -42,12 +43,15 @@ class _BrowserCacheRefreshLock implements CacheRefreshLock {
 
   @override
   Future<T> run<T>(String name, Future<T> Function() action) async {
+    // JS invokes the lock callback in the root zone. Keep both the action and
+    // its error handler in the caller's zone so a failed Future releases the lock.
+    final zone = Zone.current;
     late T result;
     Object? failure;
     StackTrace? stack;
     await _request(
       'colmeia-refresh-$name'.toJS,
-      ((JSAny? _) => (() async {
+      ((JSAny? _) => zone.run(() async {
         try {
           result = await action();
         } on Object catch (error, trace) {
@@ -55,7 +59,7 @@ class _BrowserCacheRefreshLock implements CacheRefreshLock {
           stack = trace;
         }
         return null;
-      })().toJS).toJS,
+      }).toJS).toJS,
     ).toDart;
     if (failure != null) Error.throwWithStackTrace(failure!, stack!);
     return result;

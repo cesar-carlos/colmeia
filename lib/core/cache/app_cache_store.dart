@@ -26,3 +26,10 @@ abstract class AppCacheStore {
   /// stale dashboard or report snapshots).
   Future<void> clearAll();
 }
+
+/// Operations for records that cannot safely treat storage errors as misses.
+abstract interface class CheckedAppCacheStore implements AppCacheStore {
+  Future<String?> getStringOrThrow(String key);
+
+  Future<void> putStringOrThrow({required String key, required String value});
+}

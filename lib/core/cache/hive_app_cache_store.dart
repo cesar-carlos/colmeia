@@ -2,12 +2,19 @@ import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:hive_ce/hive_ce.dart';
 
-class HiveAppCacheStore implements AppCacheStore {
+class HiveAppCacheStore implements CheckedAppCacheStore {
   HiveAppCacheStore(this._box);
 
   final Box<String> _box;
 
   Future<void> close() => _box.close();
+
+  @override
+  Future<String?> getStringOrThrow(String key) async => _box.get(key);
+
+  @override
+  Future<void> putStringOrThrow({required String key, required String value}) =>
+      _box.put(key, value);
 
   @override
   Future<String?> getString(String key) async {

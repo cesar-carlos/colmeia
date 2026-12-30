@@ -51,8 +51,8 @@ class PendingAgentActionDto {
     return PendingAgentAction(
       id: id,
       agentId: agentId,
-      type: _parseType(type),
-      state: _parseState(state),
+      type: PendingAgentActionType.values.byName(type),
+      state: PendingAgentActionState.values.byName(state),
       createdAt: createdAt,
       lastAttemptAt: lastAttemptAt,
       attemptCount: attemptCount,
@@ -70,22 +70,6 @@ class PendingAgentActionDto {
       'lastAttemptAt': lastAttemptAt?.toIso8601String(),
       'attemptCount': attemptCount,
       'errorMessage': errorMessage,
-    };
-  }
-
-  PendingAgentActionType _parseType(String raw) {
-    return switch (raw) {
-      'removeAccess' => PendingAgentActionType.removeAccess,
-      _ => PendingAgentActionType.requestAccess,
-    };
-  }
-
-  PendingAgentActionState _parseState(String raw) {
-    return switch (raw) {
-      'syncing' => PendingAgentActionState.syncing,
-      'failed' => PendingAgentActionState.failed,
-      'synced' => PendingAgentActionState.synced,
-      _ => PendingAgentActionState.queued,
     };
   }
 }

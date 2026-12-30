@@ -5,7 +5,7 @@ import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:idb_shim/idb.dart';
 
 /// Reads committed values directly so separate browser tabs share invalidation.
-class IndexedDbAppCacheStore implements AppCacheStore {
+class IndexedDbAppCacheStore implements CheckedAppCacheStore {
   IndexedDbAppCacheStore(IdbFactory factory)
     : _factoryProvider = (() => factory);
 
@@ -65,19 +65,43 @@ class IndexedDbAppCacheStore implements AppCacheStore {
     }
   }
 
+  Future<T> _transaction<T>(
+    String mode,
+    Future<T> Function(ObjectStore store) action,
+  ) async {
+    final database = await _open();
+    final transaction = database.transaction(objectStoreName, mode);
+    final results = await Future.wait<Object?>([
+      Future<T>.sync(() => action(transaction.objectStore(objectStoreName))),
+      transaction.completed,
+    ]);
+    return results.first as T;
+  }
+
+  @override
+  Future<String?> getStringOrThrow(String key) => _transaction<String?>(
+    idbModeReadOnly,
+    (store) async => await store.getObject(key) as String?,
+  );
+
+  @override
+  Future<void> putStringOrThrow({
+    required String key,
+    required String value,
+  }) async {
+    await _transaction<Object>(
+      idbModeReadWrite,
+      (store) => store.put(value, key),
+    );
+  }
+
   Future<T?> _run<T>(
     String operation,
     String mode,
     Future<T> Function(ObjectStore store) action,
   ) async {
     try {
-      final database = await _open();
-      final transaction = database.transaction(objectStoreName, mode);
-      final results = await Future.wait<Object?>([
-        Future<T>.sync(() => action(transaction.objectStore(objectStoreName))),
-        transaction.completed,
-      ]);
-      return results.first as T?;
+      return await _transaction(mode, action);
     } on Object catch (error, stackTrace) {
       AppLogger.warning(
         'Browser cache operation failed; remote data remains authoritative',

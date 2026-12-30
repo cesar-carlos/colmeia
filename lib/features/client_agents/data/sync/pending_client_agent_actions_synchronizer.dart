@@ -4,6 +4,7 @@ import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_local_datasource.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_remote_datasource.dart';
+import 'package:colmeia/features/client_agents/data/sync/pending_client_agent_actions_queue.dart';
 import 'package:colmeia/features/client_agents/data/sync/pending_client_agent_actions_sync_outcome_builder.dart';
 import 'package:colmeia/features/client_agents/data/sync/pending_client_agent_actions_view.dart';
 import 'package:colmeia/features/client_agents/domain/client_agents_failure_ui_key.dart';
@@ -12,20 +13,8 @@ import 'package:colmeia/features/client_agents/domain/entities/pending_agent_act
 import 'package:colmeia/features/client_agents/domain/entities/sync_pending_agent_actions_result.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 
-/// Drives one run of the offline pending-actions queue against the
-/// hub.
-///
-/// The synchronizer instance carries the per-run state
-/// ([PendingClientAgentActionsView] of the working set,
-/// [PendingClientAgentActionsSyncOutcomeBuilder] for accumulated
-/// results) so the repository can call [synchronize] without juggling
-/// nine inline `Set<String>` variables and three persistence points.
-///
-/// Per-batch network errors are caught and recorded on the failed
-/// agent buckets — only truly unexpected errors (data source crashes,
-/// out-of-memory, etc.) propagate to the caller, which then wraps the
-/// outer failure in `withRepositoryErrorMapping` for consistent
-/// observability.
+/// Claims each batch just before dispatch and reconciles only its own
+/// attempts against the current queue when the hub replies.
 class PendingClientAgentActionsSynchronizer {
   PendingClientAgentActionsSynchronizer({
     required ClientAgentsRemoteDataSource remoteDataSource,
@@ -38,69 +27,48 @@ class PendingClientAgentActionsSynchronizer {
 
   Future<SyncPendingAgentActionsResult> synchronize({
     required String userId,
-  }) async {
-    final initial = await _local.readPendingActions(userId: userId);
-    final recovered = await _recoverStaleSyncing(
+  }) => _local.runPendingSync(userId, () => _synchronize(userId));
+
+  Future<SyncPendingAgentActionsResult> _synchronize(String userId) async {
+    final initial = await _local.updatePendingActions(
       userId: userId,
-      actions: initial,
+      update: (actions) => _recoverStaleSyncing(userId, actions),
     );
-
-    final candidates = recovered
-        .where(
-          (a) =>
-              a.state == PendingAgentActionState.queued ||
-              a.state == PendingAgentActionState.failed,
-        )
-        .toList(growable: false);
-
-    if (candidates.isEmpty) {
-      return const SyncPendingAgentActionsResult();
-    }
-
-    final view = PendingClientAgentActionsView(recovered);
     final outcome = PendingClientAgentActionsSyncOutcomeBuilder();
-    final candidateIds = candidates.map((a) => a.id).toSet();
-
-    view.updateAll(
-      candidateIds,
-      (a) => a.copyWith(
-        state: PendingAgentActionState.syncing,
-        lastAttemptAt: DateTime.now(),
-        attemptCount: a.attemptCount + 1,
-      ),
-    );
-    await _local.savePendingActions(userId: userId, actions: view.toList());
-
-    final requestActions = candidates
-        .where((a) => a.type == PendingAgentActionType.requestAccess)
-        .toList(growable: false);
-    final removeActions = candidates
-        .where((a) => a.type == PendingAgentActionType.removeAccess)
-        .toList(growable: false);
-
-    await _syncRequestAccessBatches(
-      userId: userId,
-      actions: requestActions,
-      view: view,
-      outcome: outcome,
-    );
-
-    if (removeActions.isNotEmpty) {
-      await _syncRemoveAccessBatches(
-        userId: userId,
-        actions: removeActions,
-        view: view,
-        outcome: outcome,
-      );
+    for (final type in PendingAgentActionType.values) {
+      final candidates = initial
+          .where((a) => a.type == type && _canSync(a))
+          .toList(growable: false);
+      for (var start = 0; start < candidates.length;) {
+        final end = min(
+          start + kClientAgentsRequestAccessSyncBatchSize,
+          candidates.length,
+        );
+        final chunk = await _claim(userId, candidates.sublist(start, end));
+        start = end;
+        if (chunk.isEmpty) continue;
+        final view = PendingClientAgentActionsView(chunk);
+        switch (type) {
+          case PendingAgentActionType.requestAccess:
+            await _syncRequestAccessChunk(
+              userId: userId,
+              chunk: chunk,
+              view: view,
+              outcome: outcome,
+            );
+          case PendingAgentActionType.removeAccess:
+            await _syncRemoveAccessChunk(
+              userId: userId,
+              chunk: chunk,
+              view: view,
+              outcome: outcome,
+            );
+        }
+        await _reconcile(userId, view, outcome);
+      }
     }
 
-    _logSummary(
-      userId: userId,
-      outcome: outcome,
-    );
-
-    view.removeIds(outcome.successfulActionIds);
-    await _local.savePendingActions(userId: userId, actions: view.toList());
+    _logSummary(userId: userId, outcome: outcome);
 
     if (outcome.successfulRemoveAccessAgentIds.isNotEmpty) {
       await Future.wait(
@@ -116,12 +84,69 @@ class PendingClientAgentActionsSynchronizer {
     return outcome.build();
   }
 
-  /// Resets any `syncing` actions left behind by a previous run that
-  /// crashed mid-flight, so the next [synchronize] picks them up again.
-  Future<List<PendingAgentAction>> _recoverStaleSyncing({
-    required String userId,
-    required List<PendingAgentAction> actions,
-  }) async {
+  static bool _canSync(PendingAgentAction action) =>
+      action.state == PendingAgentActionState.queued ||
+      action.state == PendingAgentActionState.failed;
+
+  Future<List<PendingAgentAction>> _claim(
+    String userId,
+    List<PendingAgentAction> candidates,
+  ) async {
+    final ids = candidates.map((a) => a.id).toSet();
+    final claimed = <PendingAgentAction>[];
+    await _local.updatePendingActions(
+      userId: userId,
+      update: (current) {
+        final now = DateTime.now();
+        final updated = current
+            .map((action) {
+              if (!ids.contains(action.id) || !_canSync(action)) return action;
+              final attempt = action.copyWith(
+                state: PendingAgentActionState.syncing,
+                lastAttemptAt: now,
+                attemptCount: action.attemptCount + 1,
+                clearErrorMessage: true,
+              );
+              claimed.add(attempt);
+              return attempt;
+            })
+            .toList(growable: false);
+        return claimed.isEmpty ? current : updated;
+      },
+    );
+    return claimed;
+  }
+
+  Future<void> _reconcile(
+    String userId,
+    PendingClientAgentActionsView view,
+    PendingClientAgentActionsSyncOutcomeBuilder outcome,
+  ) async {
+    await _local.updatePendingActions(
+      userId: userId,
+      update: (current) {
+        final updated = <PendingAgentAction>[];
+        var changed = false;
+        for (final action in current) {
+          if (!view.ownsAttempt(action)) {
+            updated.add(action);
+            continue;
+          }
+          changed = true;
+          if (!outcome.succeeded(action.id)) {
+            updated.add(view[action.id]!);
+          }
+        }
+        return changed ? updated : current;
+      },
+    );
+  }
+
+  // Acquiring the per-user sync lock ensures no live run owns these actions.
+  List<PendingAgentAction> _recoverStaleSyncing(
+    String userId,
+    List<PendingAgentAction> actions,
+  ) {
     final staleCount = actions
         .where((a) => a.state == PendingAgentActionState.syncing)
         .length;
@@ -138,7 +163,6 @@ class PendingClientAgentActionsSynchronizer {
               : a,
         )
         .toList(growable: false);
-    await _local.savePendingActions(userId: userId, actions: recovered);
     AppLogger.info(
       'Recovered orphaned syncing client-agent pending actions',
       context: <String, Object?>{
@@ -148,31 +172,6 @@ class PendingClientAgentActionsSynchronizer {
       },
     );
     return recovered;
-  }
-
-  Future<void> _syncRequestAccessBatches({
-    required String userId,
-    required List<PendingAgentAction> actions,
-    required PendingClientAgentActionsView view,
-    required PendingClientAgentActionsSyncOutcomeBuilder outcome,
-  }) async {
-    if (actions.isEmpty) {
-      return;
-    }
-    for (var start = 0; start < actions.length;) {
-      final end = min(
-        start + kClientAgentsRequestAccessSyncBatchSize,
-        actions.length,
-      );
-      final chunk = actions.sublist(start, end);
-      start = end;
-      await _syncRequestAccessChunk(
-        userId: userId,
-        chunk: chunk,
-        view: view,
-        outcome: outcome,
-      );
-    }
   }
 
   Future<void> _syncRequestAccessChunk({
@@ -203,10 +202,6 @@ class PendingClientAgentActionsSynchronizer {
             state: PendingAgentActionState.failed,
             errorMessage: failure.displayMessage,
           ),
-        );
-        await _local.savePendingActions(
-          userId: userId,
-          actions: view.toList(),
         );
       }
 
@@ -260,44 +255,7 @@ class PendingClientAgentActionsSynchronizer {
           errorMessage: failure.displayMessage,
         ),
       );
-      await _local.savePendingActions(
-        userId: userId,
-        actions: view.toList(),
-      );
     }
-  }
-
-  Future<void> _syncRemoveAccessBatches({
-    required String userId,
-    required List<PendingAgentAction> actions,
-    required PendingClientAgentActionsView view,
-    required PendingClientAgentActionsSyncOutcomeBuilder outcome,
-  }) async {
-    for (var start = 0; start < actions.length;) {
-      final end = min(
-        start + kClientAgentsRequestAccessSyncBatchSize,
-        actions.length,
-      );
-      final chunk = actions.sublist(start, end);
-      start = end;
-      await _syncRemoveAccessChunk(
-        userId: userId,
-        chunk: chunk,
-        view: view,
-        outcome: outcome,
-      );
-    }
-    await _local.savePendingActions(userId: userId, actions: view.toList());
-    AppLogger.info(
-      'Synced client agent remove-access operations',
-      context: <String, Object?>{
-        'operation': 'syncPendingActions',
-        'userId': userId,
-        'count': actions.length,
-        'ok': outcome.successfulRemoveAccessCount,
-        'failed': outcome.failedRemoveAccessCount,
-      },
-    );
   }
 
   Future<void> _syncRemoveAccessChunk({
@@ -307,27 +265,9 @@ class PendingClientAgentActionsSynchronizer {
     required PendingClientAgentActionsSyncOutcomeBuilder outcome,
   }) async {
     final agentIds = chunk.map((a) => a.agentId).toSet();
+    Set<String> removed;
     try {
-      final removed = await _remote.removeAccess(agentIds: agentIds);
-      final missing = <PendingAgentAction>[];
-      for (final action in chunk) {
-        if (removed.contains(action.agentId)) {
-          outcome.recordRemoveAccessSuccess(
-            actionId: action.id,
-            agentId: action.agentId,
-          );
-        } else {
-          missing.add(action);
-        }
-      }
-      if (missing.isNotEmpty) {
-        await _syncRemoveAccessPerIdFallback(
-          userId: userId,
-          actions: missing,
-          view: view,
-          outcome: outcome,
-        );
-      }
+      removed = await _remote.removeAccess(agentIds: agentIds);
     } on Object catch (error) {
       AppLogger.warning(
         'Bulk removeAccess failed; falling back to per-id DELETE',
@@ -338,9 +278,23 @@ class PendingClientAgentActionsSynchronizer {
           'error': error.toString(),
         },
       );
+      removed = const {};
+    }
+    final missing = <PendingAgentAction>[];
+    for (final action in chunk) {
+      if (removed.contains(action.agentId)) {
+        outcome.recordRemoveAccessSuccess(
+          actionId: action.id,
+          agentId: action.agentId,
+        );
+      } else {
+        missing.add(action);
+      }
+    }
+    if (missing.isNotEmpty) {
       await _syncRemoveAccessPerIdFallback(
         userId: userId,
-        actions: chunk,
+        actions: missing,
         view: view,
         outcome: outcome,
       );
@@ -358,7 +312,14 @@ class PendingClientAgentActionsSynchronizer {
         i + kClientAgentsRemoveAccessSyncConcurrency,
         actions.length,
       );
-      final wave = actions.sublist(i, end);
+      final current = await _local.readPendingActions(userId: userId);
+      final activeIds = current
+          .where(view.ownsAttempt)
+          .map((a) => a.id)
+          .toSet();
+      final wave = actions
+          .getRange(i, end)
+          .where((a) => activeIds.contains(a.id));
       i = end;
       final outcomes = await Future.wait(
         wave.map(
