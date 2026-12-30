@@ -1017,6 +1017,41 @@ void main() {
         );
       }
 
+      test(
+        'invalid query keys do not block another snapshot or live SQL',
+        () async {
+          await writer.save(schedule);
+          await publish(42);
+          final bad = CacheRefreshSchedule(
+            id: 'bad',
+            userId: 'user',
+            agentId: 'agent',
+            reportId: 'other',
+          );
+          await writer.save(bad);
+          final metadata =
+              CacheRefreshRecord(
+                  schedule: bad,
+                  revision: 'broken',
+                  state: CacheRefreshState(lastSuccess: DateTime.now().toUtc()),
+                ).toJson()
+                ..['queryKeys'] = [AgentQueriesRequestKey.build(request), 1];
+          await memory.putString(
+            key: 'refresh/v1/user/job/bad',
+            value: jsonEncode(metadata),
+          );
+
+          expect(await readValue(), 42);
+          final other = request.copyWith(sql: 'SELECT other FROM report');
+          expect(
+            (await repository.executeSql(other)).getOrThrow(),
+            same(response),
+          );
+          verify(() => queries.executeSql(other)).called(1);
+          expect((await writer.read('user', 'bad'))!.isQuarantined, isTrue);
+        },
+      );
+
       test('should purge the revoked link through the registered query chain', () async {
         dotenv.loadFromString(envString: 'USE_FAKE_BACKEND=true');
         addTearDown(dotenv.clean);

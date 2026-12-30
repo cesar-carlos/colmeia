@@ -1,4 +1,6 @@
 import 'package:colmeia/features/agent_meta/domain/entities/agent_profile_snapshot.dart';
+import 'package:colmeia/features/agent_queries/data/scheduling/cache_refresh_lock.dart';
+import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_ports.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_local_datasource.dart';
 import 'package:colmeia/features/client_agents/data/hub_presence_synthesizer.dart';
 import 'package:colmeia/features/client_agents/data/models/client_accessible_agent_dto.dart';
@@ -27,6 +29,7 @@ class ClientAgentsRepositoryCacheSupport {
   );
 
   final ClientAgentsLocalDataSource _localDataSource;
+  static final CacheRefreshLock _presenceLocks = createCacheRefreshLock();
 
   /// Persists a synthetic `OnlineAgentsResponseDto` when [profiles] include
   /// `is_hub_connected`, merging into any existing presence snapshot so
@@ -35,45 +38,37 @@ class ClientAgentsRepositoryCacheSupport {
     required String userId,
     required Iterable<ClientAgentProfileDto> profiles,
   }) async {
-    final stamp = DateTime.now();
+    // Capture this page once, before waiting for other pages to finish.
+    // Missing flags leave existing observations untouched.
+    final updates = {
+      for (final profile in profiles)
+        if (profile.isHubConnected != null) profile.agentId: profile,
+    };
     final pageDelta = synthesizeOnlineAgentsDtoFromProfiles(
-      profiles: profiles,
-      stamp: stamp,
+      profiles: updates.values,
+      stamp: DateTime.now(),
     );
     if (pageDelta == null) {
       return;
     }
 
-    final existing = await _localDataSource.readOnlineAgents(
-      userId: userId,
-      maxAge: onlineStatusOfflineFallbackMaxAge,
-    );
-    final onlineById = <String, OnlineAgentDto>{
-      if (existing != null)
-        for (final agent in existing.agents) agent.agentId: agent,
-    };
-
-    for (final profile in profiles) {
-      final hubConnected = profile.isHubConnected;
-      if (hubConnected == true) {
-        onlineById[profile.agentId] = OnlineAgentDto(
-          agentId: profile.agentId,
-          connectedAt: stamp,
-          lastSeenAt: stamp,
-        );
-      } else if (hubConnected == false) {
-        onlineById.remove(profile.agentId);
-      }
-    }
-
-    final mergedAgents = onlineById.values.toList(growable: false);
-    await _localDataSource.saveOnlineAgents(
-      userId: userId,
-      payload: OnlineAgentsResponseDto(
-        agents: mergedAgents,
-        count: mergedAgents.length,
-      ),
-    );
+    // Serialize the entire read-modify-write across repositories and tabs.
+    await _presenceLocks.run('client-agents-presence-$userId', () async {
+      final existing = await _localDataSource.readOnlineAgents(
+        userId: userId,
+        maxAge: onlineStatusOfflineFallbackMaxAge,
+      );
+      final merged = <OnlineAgentDto>[
+        if (existing != null)
+          for (final agent in existing.agents)
+            if (!updates.containsKey(agent.agentId)) agent,
+        ...pageDelta.agents,
+      ];
+      await _localDataSource.saveOnlineAgents(
+        userId: userId,
+        payload: OnlineAgentsResponseDto(agents: merged, count: merged.length),
+      );
+    });
   }
 
   /// Cached hub presence only (no `GET /api/v1/agents` — client JWT is 403).

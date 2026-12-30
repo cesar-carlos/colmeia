@@ -242,23 +242,38 @@ class ClientAgentsLocalDataSource {
       return null;
     }
     final payload = json['payload'];
-    if (maxAge != null) {
-      final rawSavedAt = json['savedAt'];
-      final savedAt = rawSavedAt is String
-          ? DateTime.tryParse(rawSavedAt)
-          : null;
-      if (savedAt == null || maxAge <= Duration.zero) {
-        return null;
-      }
-      final age = DateTime.now().difference(savedAt);
-      if (age.isNegative || age >= maxAge) {
-        return null;
-      }
-    }
     if (payload is! Map<String, dynamic>) {
       return null;
     }
-    return OnlineAgentsResponseDto.fromJson(payload);
+    if (maxAge == null) return OnlineAgentsResponseDto.fromJson(payload);
+
+    final now = DateTime.now();
+    bool isFresh(DateTime? stamp) {
+      if (stamp == null) return false;
+      final age = now.difference(stamp);
+      return !age.isNegative && age < maxAge;
+    }
+
+    // The envelope dates the latest page, including an explicit empty list.
+    // Only an agent's own observation can establish its current presence.
+    final savedAt = json['savedAt'];
+    if (savedAt is! String || !isFresh(DateTime.tryParse(savedAt))) return null;
+    final snapshot = OnlineAgentsResponseDto.fromJson(payload);
+    if (snapshot.malformedAgentRowCount != 0 ||
+        snapshot.count != snapshot.agents.length) {
+      return null;
+    }
+    final fresh = snapshot.agents
+        .where((agent) => isFresh(agent.lastSeenAt))
+        .toList(growable: false);
+    if (fresh.length == snapshot.agents.length) return snapshot;
+    // Filtering must not make a malformed or duplicated list look complete.
+    if (fresh.isEmpty ||
+        snapshot.agents.map((agent) => agent.agentId).toSet().length !=
+            snapshot.count) {
+      return null;
+    }
+    return OnlineAgentsResponseDto(agents: fresh, count: fresh.length);
   }
 
   Future<void> saveOnlineAgents({

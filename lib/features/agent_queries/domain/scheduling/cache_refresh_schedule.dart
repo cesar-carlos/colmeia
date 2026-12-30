@@ -170,6 +170,13 @@ class CacheRefreshRecord {
     if (json['version'] != 1 && json['version'] != 2) {
       throw const FormatException('Unsupported schedule version');
     }
+    // Validate during decoding so the repository can quarantine this job
+    // before a lazy cast escapes into the shared query index.
+    final keys = json['queryKeys'] ?? const <String>[];
+    if (keys is! List ||
+        keys.any((key) => key is! String || key.trim().isEmpty)) {
+      throw const FormatException('Invalid schedule query keys');
+    }
     return CacheRefreshRecord(
       schedule: CacheRefreshSchedule.fromJson(
         Map<String, dynamic>.from(json['schedule'] as Map),
@@ -178,7 +185,7 @@ class CacheRefreshRecord {
       snapshotId: json['snapshotId'] as String?,
       snapshotBytes: json['snapshotBytes'] as int? ?? 0,
       currentDayPartial: json['currentDayPartial'] as bool? ?? false,
-      queryKeys: (json['queryKeys'] as List? ?? const []).cast<String>(),
+      queryKeys: List<String>.unmodifiable(keys),
       state: CacheRefreshState.fromJson(
         Map<String, dynamic>.from(json['state'] as Map),
       ),

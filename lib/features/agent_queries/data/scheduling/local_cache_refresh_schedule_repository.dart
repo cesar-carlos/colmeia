@@ -51,27 +51,86 @@ class LocalCacheRefreshScheduleRepository
       '${_prefix(user)}snapshots/${Uri.encodeComponent(id)}/';
   String _revisionKey(String user) => '${_prefix(user)}query-index-revision';
 
+  // A best-effort cache miss must not turn a failed read into an empty
+  // schedule index or a missing generation during a read-modify-write.
+  Future<String?> _readValue(String key) async {
+    final cache = _cache;
+    try {
+      return cache is CheckedAppCacheStore
+          ? await cache.getStringOrThrow(key)
+          : await cache.getString(key);
+    } on Object catch (error, stackTrace) {
+      throw StorageFailure(
+        message: 'schedule_read_failed',
+        userMessage: 'Não foi possível ler os agendamentos no dispositivo.',
+        cause: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
   @override
   Future<String?> queryIndexRevision(String user) =>
-      _cache.getString(_revisionKey(user));
+      _readValue(_revisionKey(user));
 
   // Rotate under the index lock before changing metadata. A reader seeing
   // the new revision waits for this mutation when rebuilding via list().
   Future<void> _invalidateIndex(String user) =>
       _write(_revisionKey(user), const Uuid().v4());
 
-  Future<List<String>> _ids(String user) async {
-    final raw = await _cache.getString('${_prefix(user)}index');
-    return raw == null ? [] : (jsonDecode(raw) as List).cast<String>();
+  Future<Set<String>> _ids(String user, {required bool forUpdate}) async {
+    final key = '${_prefix(user)}index';
+    final raw = await _readValue(key);
+    if (raw == null) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        throw const FormatException('Invalid schedule index');
+      }
+      final ids = <String>{
+        for (final id in decoded)
+          if (id is String && id.trim().isNotEmpty) id,
+      };
+      // Read valid jobs once, but never persist a partial reconstruction.
+      if (ids.length != decoded.length) {
+        if (forUpdate) {
+          throw const FormatException('Invalid schedule identifier');
+        }
+        if (_reportedInvalid.add(key)) {
+          AppLogger.warning('cache.refresh.invalid_index_entries');
+        }
+      } else {
+        _reportedInvalid.remove(key);
+      }
+      return ids;
+    } on FormatException catch (error, stackTrace) {
+      throw StorageFailure(
+        message: 'invalid_schedule_index',
+        userMessage: 'O índice de agendamentos do dispositivo está inválido.',
+        cause: error,
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   Future<void> _write(String key, Object value) async {
     final encoded = jsonEncode(value);
-    await _cache.putString(key: key, value: encoded);
-    if (await _cache.getString(key) != encoded) {
-      throw const StorageFailure(
+    final cache = _cache;
+    try {
+      if (cache is CheckedAppCacheStore) {
+        await cache.putStringOrThrow(key: key, value: encoded);
+      } else {
+        await cache.putString(key: key, value: encoded);
+      }
+      if (await _readValue(key) != encoded) {
+        throw StateError('Schedule write was not confirmed');
+      }
+    } on Object catch (error, stackTrace) {
+      throw StorageFailure(
         message: 'schedule_storage_failed',
         userMessage: 'Não foi possível salvar a atualização no dispositivo.',
+        cause: error,
+        stackTrace: stackTrace,
       );
     }
   }
@@ -102,7 +161,7 @@ class LocalCacheRefreshScheduleRepository
     String id, {
     bool includeSnapshot = false,
   }) async {
-    final raw = await _cache.getString(_key(user, id));
+    final raw = await _readValue(_key(user, id));
     if (raw == null) {
       _decoded.remove((user, id));
       return null;
@@ -162,7 +221,7 @@ class LocalCacheRefreshScheduleRepository
       _decoded[job] = cached;
       snapshot = cached.data;
     } else {
-      final raw = await _cache.getString('${_snapshots(user, id)}$snapshotId');
+      final raw = await _readValue('${_snapshots(user, id)}$snapshotId');
       if (raw == null) {
         AppLogger.warning('cache.refresh.snapshot_missing');
         return record;
@@ -230,9 +289,8 @@ class LocalCacheRefreshScheduleRepository
     return record;
   });
 
-  Future<List<CacheRefreshRecord>> _list(String user) async {
+  Future<List<CacheRefreshRecord>> _list(String user, Set<String> ids) async {
     final records = <CacheRefreshRecord>[];
-    final ids = await _ids(user);
     _decoded.removeWhere((job, _) => job.$1 == user && !ids.contains(job.$2));
     for (final id in ids) {
       final record = await _read(user, id);
@@ -243,7 +301,10 @@ class LocalCacheRefreshScheduleRepository
 
   @override
   Future<List<CacheRefreshRecord>> list(String user) =>
-      _lock.run('index-$user', () => _list(user));
+      _lock.run('index-$user', () async {
+        final ids = await _ids(user, forUpdate: false);
+        return _list(user, ids);
+      });
 
   Future<CacheRefreshRecord> _publish(
     CacheRefreshRecord record, {
@@ -297,7 +358,11 @@ class LocalCacheRefreshScheduleRepository
   @override
   Future<void> save(CacheRefreshSchedule schedule) =>
       _lock.run('index-${schedule.userId}', () async {
-        final records = await _list(schedule.userId);
+        if (schedule.id.trim().isEmpty) {
+          throw const ValidationFailure(message: 'invalid_schedule');
+        }
+        final ids = await _ids(schedule.userId, forUpdate: true);
+        final records = await _list(schedule.userId, ids);
         if (records.any(
           (r) =>
               !r.isQuarantined &&
@@ -322,11 +387,9 @@ class LocalCacheRefreshScheduleRepository
         final previous = existing?.schedule.identity == schedule.identity
             ? existing
             : null;
-        final ids = await _ids(schedule.userId);
         _authorize(schedule.userId);
-        if (!ids.contains(schedule.id)) {
-          ids.add(schedule.id);
-          await _write('${_prefix(schedule.userId)}index', ids);
+        if (ids.add(schedule.id)) {
+          await _write('${_prefix(schedule.userId)}index', ids.toList());
         }
         await _publish(
           CacheRefreshRecord(
@@ -379,23 +442,23 @@ class LocalCacheRefreshScheduleRepository
   @override
   Future<void> remove(String user, String id) =>
       _lock.run('index-$user', () async {
+        final ids = await _ids(user, forUpdate: true);
         _decoded.remove((user, id));
         await _invalidateIndex(user);
         await _cache.removeString(_key(user, id));
-        if (await _cache.getString(_key(user, id)) != null) {
+        if (await _readValue(_key(user, id)) != null) {
           throw const StorageFailure(message: 'schedule_delete_failed');
         }
         await _cache.removeKeysWithPrefix(_snapshots(user, id));
-        final ids = await _ids(user)
-          ..remove(id);
-        await _write('${_prefix(user)}index', ids);
+        ids.remove(id);
+        await _write('${_prefix(user)}index', ids.toList());
         _reportedInvalid.remove(_key(user, id));
       });
   @override
   Future<void> clearUser(String user) => _lock.run('index-$user', () async {
     _forgetUser(user);
     await _cache.removeKeysWithPrefix(_prefix(user));
-    if (await _cache.getString('${_prefix(user)}index') != null) {
+    if (await _readValue('${_prefix(user)}index') != null) {
       throw const StorageFailure(message: 'schedule_delete_failed');
     }
     _reportedInvalid.removeWhere((key) => key.startsWith(_prefix(user)));

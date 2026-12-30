@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_queries/application/sync/cache_refresh_coordinator.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/cache_refresh_lock_native.dart';
@@ -10,6 +11,32 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../application/sync/cache_refresh_coordinator_test.dart'
     show Executor, MemoryCache, Presence, until;
+
+// Platform stores return a miss on best-effort reads but expose the actual
+// error to callers using the checked API.
+class _CheckedCache extends MemoryCache implements CheckedAppCacheStore {
+  String? failRead;
+  String? failWrite;
+
+  @override
+  Future<String?> getString(String key) async =>
+      key == failRead ? null : super.getString(key);
+
+  @override
+  Future<String?> getStringOrThrow(String key) async {
+    if (key == failRead) throw StateError('read failed');
+    return super.getString(key);
+  }
+
+  @override
+  Future<void> putStringOrThrow({
+    required String key,
+    required String value,
+  }) async {
+    if (key == failWrite) throw StateError('write failed');
+    await super.putString(key: key, value: value);
+  }
+}
 
 void main() {
   late MemoryCache cache;
@@ -31,6 +58,166 @@ void main() {
     lock = LocalCacheRefreshLock();
     store = LocalCacheRefreshScheduleRepository(cache, lock);
   });
+
+  group('schedule index', () {
+    const index = 'refresh/v1/user/index';
+    const job = 'refresh/v1/user/job/A';
+    late _CheckedCache checked;
+    setUp(() async {
+      checked = _CheckedCache();
+      store = LocalCacheRefreshScheduleRepository(checked, lock);
+      await store.save(schedule('A'));
+    });
+
+    test(
+      'a transient index error cannot replace existing jobs on save',
+      () async {
+        final before = Map.of(checked.values);
+        checked.failRead = index;
+        await expectLater(
+          store.save(schedule('B')),
+          throwsA(isA<StorageFailure>()),
+        );
+        expect(checked.values, before);
+        checked.failRead = null;
+        await store.save(schedule('B'));
+        expect((await store.list('user')).map((r) => r.schedule.id), [
+          'A',
+          'B',
+        ]);
+      },
+    );
+
+    test('an unreadable index stops removal before deleting the job', () async {
+      await store.save(schedule('B'));
+      final before = Map.of(checked.values);
+      checked.failRead = index;
+      await expectLater(
+        store.remove('user', 'A'),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect(checked.values, before);
+      checked.failRead = null;
+      await store.remove('user', 'A');
+      expect((await store.list('user')).single.schedule.id, 'B');
+    });
+
+    test('a metadata read error cannot reset a published snapshot', () async {
+      await store.commit(
+        (await store.read('user', 'A'))!,
+        const CacheRefreshState(),
+        snapshot: {'total': 42},
+      );
+      final before = Map.of(checked.values);
+      checked.failRead = job;
+      await expectLater(
+        store.save(schedule('A')),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect(checked.values, before);
+      checked.failRead = null;
+      expect((await store.read('user', 'A'))!.snapshot, {'total': 42});
+    });
+
+    test('a failed index write does not publish a new job', () async {
+      final before = Map.of(checked.values);
+      checked.failWrite = index;
+      await expectLater(
+        store.save(schedule('B')),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect(checked.values, before);
+    });
+
+    test('saving an existing schedule scans the index once', () async {
+      checked.reads.clear();
+      await store.save(schedule('A'));
+      expect(checked.reads.where((key) => key == index), hasLength(1));
+    });
+
+    test(
+      'listing isolates invalid IDs and returns each valid job once',
+      () async {
+        await store.save(schedule('B'));
+        const mixed = '["A",42,"B","A"," ",null]';
+        checked.values[index] = mixed;
+        expect((await store.list('user')).map((r) => r.schedule.id), [
+          'A',
+          'B',
+        ]);
+        expect(checked.values[index], mixed);
+      },
+    );
+
+    test('refuses a blank job ID before it can corrupt the index', () async {
+      final before = Map.of(checked.values);
+      await expectLater(
+        store.save(schedule(' ')),
+        throwsA(isA<ValidationFailure>()),
+      );
+      expect(checked.values, before);
+    });
+
+    test(
+      'a transient snapshot error is not mistaken for a missing payload',
+      () async {
+        await store.commit(
+          (await store.read('user', 'A'))!,
+          const CacheRefreshState(),
+          snapshot: {'amount': 12},
+        );
+        checked.failRead = checked.values.keys.singleWhere(
+          (key) => key.contains('/snapshots/'),
+        );
+        await expectLater(
+          store.read('user', 'A'),
+          throwsA(isA<StorageFailure>()),
+        );
+        checked.failRead = null;
+        expect((await store.read('user', 'A'))!.snapshot, {'amount': 12});
+      },
+    );
+
+    for (final invalid in ['{bad', '{}', '["A",1]', '["A"," "]', '["A","A"]']) {
+      test('a malformed index cannot be overwritten ($invalid)', () async {
+        checked.values[index] = invalid;
+        final before = Map.of(checked.values);
+        await expectLater(
+          store.save(schedule('B')),
+          throwsA(isA<StorageFailure>()),
+        );
+        await expectLater(
+          store.remove('user', 'A'),
+          throwsA(isA<StorageFailure>()),
+        );
+        expect(checked.values, before);
+      });
+    }
+  });
+
+  for (final badKey in <Object?>[1, null, ' ']) {
+    test(
+      'quarantines a malformed query key before migration or listing ($badKey)',
+      () async {
+        await store.save(schedule('A'));
+        await store.save(schedule('B'));
+        const key = 'refresh/v1/user/job/A';
+        final json = (await store.read('user', 'A'))!.toJson()
+          ..['version'] = 1
+          ..['queryKeys'] = ['valid', badKey];
+        final original = cache.values[key] = jsonEncode(json);
+        final records = await store.list('user');
+        expect(records.first.isQuarantined, isTrue);
+        expect(records.first.schedule.enabled, isFalse);
+        expect(records.last.schedule.id, 'B');
+        expect(records.last.isQuarantined, isFalse);
+        expect(cache.values[key], original);
+        await store.remove('user', 'A');
+        expect((await store.list('user')).single.schedule.id, 'B');
+      },
+    );
+  }
+
   test(
     'quota failure is visible even when diagnostic metadata cannot be saved',
     () async {
