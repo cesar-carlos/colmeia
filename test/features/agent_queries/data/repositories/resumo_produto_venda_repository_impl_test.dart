@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart';
 
+import 'numbered_report_page_contract.dart';
+
 class _MockAgentQueriesRepository extends Mock
     implements AgentQueriesRepository {}
 
@@ -36,6 +38,37 @@ void main() {
     agentQueriesRepository = _MockAgentQueriesRepository();
     repository = ResumoProdutoVendaRepositoryImpl(agentQueriesRepository);
   });
+
+  testNumberedReportPage(
+    queries: () => agentQueriesRepository,
+    idColumn: 'CodProduto',
+    row: (id) => {
+      'TotalCount': 2,
+      'CodEmpresa': 1,
+      'CodFilial': 1,
+      'CodProduto': id,
+      'NomeProduto': 'Mel',
+      'QtdVendas': 1,
+      'QtdItensVendido': 2,
+      'ValorTotalCustoMedio': 12,
+      'CustoReposicao': 15,
+      'PontoEquilibrio': 18,
+      'ValorTotalItem': 30,
+    },
+    load: (page, size) async {
+      final result = await repository.loadPage(
+        userId: 'user-1',
+        agentId: 'agent-1',
+        filter: ResumoProdutoVendaFilter(
+          dataVendaInicio: periodStart,
+          dataVendaFim: periodEnd,
+          page: page,
+          pageSize: size,
+        ),
+      );
+      return result.map((value) => (value.totalCount, value.items.length));
+    },
+  );
 
   test('returns validation failure when filter is invalid', () async {
     final result = await repository.loadPage(
@@ -183,7 +216,12 @@ void main() {
         () => agentQueriesRepository.executeSql(any()),
       ).thenAnswer(
         (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
-          AgentSqlExecutionResult(rows: <Map<String, dynamic>>[], rowCount: 0),
+          AgentSqlExecutionResult(
+            rows: [
+              {'TotalCount': 0},
+            ],
+            rowCount: 1,
+          ),
         ),
       );
 
@@ -214,7 +252,12 @@ void main() {
       () => agentQueriesRepository.executeSql(any()),
     ).thenAnswer(
       (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
-        AgentSqlExecutionResult(rows: <Map<String, dynamic>>[], rowCount: 0),
+        AgentSqlExecutionResult(
+          rows: [
+            {'TotalCount': 0},
+          ],
+          rowCount: 1,
+        ),
       ),
     );
 

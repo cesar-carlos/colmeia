@@ -568,6 +568,89 @@ void main() {
     expect(result.lucratividadeFailure, isNull);
   });
 
+  for (final merged in [false, true]) {
+    for (final monthly in [false, true]) {
+      test(
+        'should fail only the out-of-period section (monthly: $monthly, merged: $merged)',
+        () async {
+          final memory = MemoryAppCacheStore();
+          final loader = OverviewBatchLoader(
+            targetResolver: targetResolver,
+            planBuilder: const AgentQueryPlanBuilder(),
+            agentQueriesRepository: agentQueriesRepository,
+            factsPersister: OverviewBatchFactsPersister(
+              factsStore: HiveAgentQueryFactsStore(memory),
+              clock: () => DateTime(2026, 5),
+            ),
+          );
+          final scope = <String, dynamic>{
+            'CodEmpresa': 1,
+            'CodFilial': 1,
+            'QtdVendas': 1,
+          };
+          final month = {
+            ...scope,
+            'Ano': 2026,
+            'Mes': 4,
+            'ValorParcela': 50.0,
+          };
+          final day = {
+            ...scope,
+            'DataVenda': '2026-04-01',
+            'ValorTotalDiarioVenda': 50.0,
+          };
+          when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+            (_) async => Success(
+              _batchResult(
+                commandCount: 2,
+                rowsByIndex: {
+                  0: [
+                    month,
+                    if (monthly) {...month, 'Ano': 2025},
+                  ],
+                  1: [
+                    day,
+                    if (!monthly) {...day, 'DataVenda': '2026-04-16'},
+                  ],
+                },
+              ),
+            ),
+          );
+          final result = await runDefaultLoad(
+            loader: loader,
+            cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+            mergeSqlBatchesPerTarget: merged,
+            monthlyFilter: ResumoParcelasMensalFilter(
+              dataVendaInicio: DateTime(2026, 4),
+              dataVendaFim: DateTime(2026, 4, 30),
+            ),
+            sectionRequest: const OverviewSectionRequest(
+              runMainBatch: false,
+              sectionBatchSections: {
+                OverviewProgressiveSection.dailySales,
+                OverviewProgressiveSection.monthlyParcels,
+              },
+            ),
+          );
+          expect(
+            monthly ? result.monthlyFailure : result.dailyFailure,
+            isA<UnknownFailure>(),
+          );
+          expect(monthly ? result.dailyFailure : result.monthlyFailure, isNull);
+          expect(monthly ? result.monthlyRows : result.dailyRows, isEmpty);
+          expect(monthly ? result.dailyRows : result.monthlyRows, hasLength(1));
+          final writes = memory.writes.where(
+            (key) => !key.endsWith('__lru_v1'),
+          );
+          expect(
+            writes.single,
+            contains(monthly ? ':dailySales:' : ':monthlyParcels:'),
+          );
+        },
+      );
+    }
+  }
+
   test('a scheduled daily chart maps slot zero only as daily sales', () async {
     when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
       (_) async => Success(

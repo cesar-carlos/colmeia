@@ -1,6 +1,5 @@
 import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_result.dart';
-import 'package:colmeia/features/agent_queries/data/agent_queries_sql_row_map_reader.dart';
 import 'package:colmeia/features/agent_queries/data/models/nota_entrada_resumo_fornecedor_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/notas_entrada_sql_page_totals.dart';
 import 'package:colmeia/features/agent_queries/data/notas_entrada_sql_params.dart';
@@ -8,10 +7,10 @@ import 'package:colmeia/features/agent_queries/data/queries/notas_entrada_sql.da
 import 'package:colmeia/features/agent_queries/data/repositories/agent_sql_repository_execution.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/paged_report_progress_loader.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/scoped_agent_queries_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/agent_sql_rpc_failure_ui_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_progress.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_options.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
-import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/nota_entrada_resumo_fornecedor_row.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/notas_entrada_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/notas_entrada_resumo_fornecedor_page_result.dart';
@@ -103,45 +102,23 @@ class NotasEntradaResumoFornecedorRepositoryImpl
       agentId: trimmedAgentId,
       unexpectedRowsLogMessage: 'Unexpected row shape for $_operation',
       maxRows: maxRows,
-      mapExecution: _mapPagedExecution,
+      unexpectedRowsUiKey: AgentSqlRpcFailureUiKey.unexpectedAgentResponse,
+      mapExecution: (result) {
+        final page = NotasEntradaSqlPageTotals.map(
+          result: result,
+          filter: filter,
+          idColumn: 'CodFornecedor',
+          item: (row) =>
+              NotaEntradaResumoFornecedorRowModel.fromMap(row).toEntity(),
+        );
+        return NotasEntradaResumoFornecedorPageResult(
+          items: page.items,
+          totalCount: page.totalCount,
+          totalValorCompra: page.totalValorCompra,
+        );
+      },
       cancelScope: cancelScope,
     );
-  }
-
-  NotasEntradaResumoFornecedorPageResult _mapPagedExecution(
-    AgentSqlExecutionResult executionResult,
-  ) {
-    if (executionResult.rows.isEmpty) {
-      return const NotasEntradaResumoFornecedorPageResult(
-        items: <NotaEntradaResumoFornecedorRow>[],
-        totalCount: NotasEntradaSqlPageTotals.emptyCount,
-        totalValorCompra: NotasEntradaSqlPageTotals.emptyValorCompra,
-      );
-    }
-
-    final totalsRow = executionResult.rows.first;
-    final items = executionResult.rows
-        .where(_rowHasFornecedorKey)
-        .map(
-          (row) => NotaEntradaResumoFornecedorRowModel.fromMap(row).toEntity(),
-        )
-        .toList(growable: false);
-
-    return NotasEntradaResumoFornecedorPageResult(
-      items: items,
-      totalCount: NotasEntradaSqlPageTotals.readTotalCount(totalsRow),
-      totalValorCompra: NotasEntradaSqlPageTotals.readTotalValorCompra(
-        totalsRow,
-      ),
-    );
-  }
-
-  static bool _rowHasFornecedorKey(Map<String, dynamic> row) {
-    final raw = AgentQueriesSqlRowMapReader.lookupFirst(
-      row,
-      AgentQueriesSqlRowMapReader.keysCodEmpresaStyle('CodFornecedor'),
-    );
-    return raw != null;
   }
 
   @override

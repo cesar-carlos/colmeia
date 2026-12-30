@@ -669,6 +669,8 @@ class OverviewBatchLoader {
       elapsedMs: elapsedMs,
       execution: execution,
       indexes: batch.indexes,
+      dailyTotalFilter: dailyTotalFilter,
+      mensalFilter: mensalFilter,
     );
     final merged = _sectionBatchRunner.mergeCachedSections(
       indexes: batch.indexes,

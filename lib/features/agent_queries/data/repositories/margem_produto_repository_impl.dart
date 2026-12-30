@@ -1,18 +1,17 @@
 import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
-import 'package:colmeia/core/logging/app_logger.dart';
-import 'package:colmeia/features/agent_queries/data/agent_queries_sql_row_map_reader.dart';
+import 'package:colmeia/features/agent_queries/data/agent_sql_catalog_page.dart';
 import 'package:colmeia/features/agent_queries/data/models/margem_produto_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/queries/margem_produto_sql.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_sql_repository_execution.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/paged_report_progress_loader.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/scoped_agent_queries_repository.dart';
 import 'package:colmeia/features/agent_queries/data/resumo_vendas_diarias_suggestion_sql_params.dart';
+import 'package:colmeia/features/agent_queries/domain/agent_sql_rpc_failure_ui_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_progress.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_options.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
-import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/margem_produto_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/margem_produto_page_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/margem_produto_row.dart';
@@ -144,12 +143,25 @@ class MargemProdutoRepositoryImpl
         operation: _operation,
         agentId: trimmedAgentId,
         unexpectedRowsLogMessage: 'Unexpected row shape for $_operation',
-        mapExecution: (executionResult) {
-          emptyRawPayload = executionResult.rows.isEmpty;
-          return _mapPagedExecution(
-            executionResult,
-            agentId: trimmedAgentId,
-            sqlMaxRowsCap: filter.pageSize + _maxRowsPageBuffer,
+        maxRows: request.executeOptions?.maxRows,
+        unexpectedRowsUiKey: AgentSqlRpcFailureUiKey.unexpectedAgentResponse,
+        mapExecution: (result) {
+          emptyRawPayload =
+              result.rows.isEmpty &&
+              (result.pagination?.returnedRows ?? 0) == 0;
+          if (emptyRawPayload) {
+            return const MargemProdutoPageResult(items: [], totalCount: 0);
+          }
+          final page = AgentSqlCatalogPage.map(
+            result: result,
+            offset: filter.offset,
+            pageSize: filter.pageSize,
+            branchItemId: 'CodProduto',
+            item: (row) => MargemProdutoRowModel.fromMap(row).toEntity(),
+          );
+          return MargemProdutoPageResult(
+            items: page.items,
+            totalCount: page.totalCount,
           );
         },
         cancelScope: cancelScope,
@@ -185,51 +197,6 @@ class MargemProdutoRepositoryImpl
         },
       ),
     );
-  }
-
-  MargemProdutoPageResult _mapPagedExecution(
-    AgentSqlExecutionResult executionResult, {
-    required String agentId,
-    required int sqlMaxRowsCap,
-  }) {
-    if (executionResult.rows.isEmpty) {
-      return const MargemProdutoPageResult(
-        items: <MargemProdutoRow>[],
-        totalCount: 0,
-      );
-    }
-
-    if (executionResult.rows.length >= sqlMaxRowsCap) {
-      AppLogger.warning(
-        'Agent row count reached max_rows cap (possible truncation)',
-        context: <String, Object?>{
-          'operation': _operation,
-          'agentId': agentId,
-          'rowCount': executionResult.rows.length,
-          'sqlMaxRowsCap': sqlMaxRowsCap,
-        },
-      );
-    }
-
-    final totalCount = AgentQueriesSqlRowMapReader.readRequiredInt(
-      executionResult.rows.first,
-      AgentQueriesSqlRowMapReader.keysCodEmpresaStyle('TotalCount'),
-    );
-
-    final items = executionResult.rows
-        .where(_rowHasProdutoKey)
-        .map((row) => MargemProdutoRowModel.fromMap(row).toEntity())
-        .toList(growable: false);
-
-    return MargemProdutoPageResult(items: items, totalCount: totalCount);
-  }
-
-  static bool _rowHasProdutoKey(Map<String, dynamic> row) {
-    final raw = AgentQueriesSqlRowMapReader.lookupFirst(
-      row,
-      AgentQueriesSqlRowMapReader.keysCodEmpresaStyle('CodProduto'),
-    );
-    return raw != null;
   }
 
   @override

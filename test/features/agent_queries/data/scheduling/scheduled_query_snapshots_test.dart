@@ -418,8 +418,10 @@ void main() {
               'Posicao': 1,
               'Percentual': 100.0,
             }
-          else if (report != 'purchaseItems')
-            {'TotalCount': 0, 'TotalValorCompra': 0},
+          else if (report == 'purchaseNotes' || report == 'purchaseSuppliers')
+            {'TotalCount': 0, 'TotalValorCompra': 0}
+          else if (report == 'productSales' || report == 'productMargin')
+            {'TotalCount': 0},
         ];
         when(
           () =>

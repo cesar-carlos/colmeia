@@ -1,17 +1,16 @@
 import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_result.dart';
-import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_sql_local_date.dart';
-import 'package:colmeia/features/agent_queries/data/agent_queries_sql_row_map_reader.dart';
+import 'package:colmeia/features/agent_queries/data/agent_sql_catalog_page.dart';
 import 'package:colmeia/features/agent_queries/data/models/resumo_produto_venda_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/queries/resumo_produto_venda_sql.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_sql_repository_execution.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/paged_report_progress_loader.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/scoped_agent_queries_repository.dart';
+import 'package:colmeia/features/agent_queries/domain/agent_sql_rpc_failure_ui_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_progress.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_options.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
-import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_produto_venda_filter.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_produto_venda_page_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/resumo_produto_venda_row.dart';
@@ -128,57 +127,22 @@ class ResumoProdutoVendaRepositoryImpl
       operation: _operation,
       agentId: agentId.trim(),
       unexpectedRowsLogMessage: 'Unexpected row shape for $_operation',
-      mapExecution: (executionResult) => _mapPagedExecution(
-        executionResult,
-        agentId: agentId.trim(),
-        sqlMaxRowsCap: filter.pageSize + _maxRowsPageBuffer,
-      ),
+      maxRows: request.executeOptions?.maxRows,
+      unexpectedRowsUiKey: AgentSqlRpcFailureUiKey.unexpectedAgentResponse,
+      mapExecution: (result) {
+        final page = AgentSqlCatalogPage.map(
+          result: result,
+          offset: filter.offset,
+          pageSize: filter.pageSize,
+          branchItemId: 'CodProduto',
+          item: (row) => ResumoProdutoVendaRowModel.fromMap(row).toEntity(),
+        );
+        return ResumoProdutoVendaPageResult(
+          items: page.items,
+          totalCount: page.totalCount,
+        );
+      },
     );
-  }
-
-  ResumoProdutoVendaPageResult _mapPagedExecution(
-    AgentSqlExecutionResult executionResult, {
-    required String agentId,
-    required int sqlMaxRowsCap,
-  }) {
-    if (executionResult.rows.isEmpty) {
-      return const ResumoProdutoVendaPageResult(
-        items: <ResumoProdutoVendaRow>[],
-        totalCount: 0,
-      );
-    }
-
-    if (executionResult.rows.length >= sqlMaxRowsCap) {
-      AppLogger.warning(
-        'Agent row count reached max_rows cap (possible truncation)',
-        context: <String, Object?>{
-          'operation': _operation,
-          'agentId': agentId,
-          'rowCount': executionResult.rows.length,
-          'sqlMaxRowsCap': sqlMaxRowsCap,
-        },
-      );
-    }
-
-    final totalCount = AgentQueriesSqlRowMapReader.readRequiredInt(
-      executionResult.rows.first,
-      AgentQueriesSqlRowMapReader.keysCodEmpresaStyle('TotalCount'),
-    );
-
-    final items = executionResult.rows
-        .where(_rowHasProdutoKey)
-        .map((row) => ResumoProdutoVendaRowModel.fromMap(row).toEntity())
-        .toList(growable: false);
-
-    return ResumoProdutoVendaPageResult(items: items, totalCount: totalCount);
-  }
-
-  static bool _rowHasProdutoKey(Map<String, dynamic> row) {
-    final raw = AgentQueriesSqlRowMapReader.lookupFirst(
-      row,
-      AgentQueriesSqlRowMapReader.keysCodEmpresaStyle('CodProduto'),
-    );
-    return raw != null;
   }
 
   @override

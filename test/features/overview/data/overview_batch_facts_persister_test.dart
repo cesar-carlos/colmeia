@@ -80,7 +80,7 @@ void main() {
     'overview scans daily rows once and stores only requested closed days',
     () async {
       final rows = CountingRows([
-        for (final day in [7, 1, 8, 3, 7])
+        for (final day in [7, 8, 3, 7])
           ResumoTotalDiarioVendasRow(
             codEmpresa: 1,
             codFilial: 1,
@@ -107,6 +107,64 @@ void main() {
       );
     },
   );
+
+  for (final invalidMonth in [false, true]) {
+    test(
+      'should preserve existing facts on a mixed out-of-period refresh (monthly: $invalidMonth)',
+      () async {
+        final filter = ResumoTotalDiarioVendasFilter(
+          dataVendaInicio: DateTime(2026, 3),
+          dataVendaFim: DateTime(2026, 3, 2),
+        );
+        final monthlyFilter = ResumoParcelasMensalFilter(
+          dataVendaInicio: DateTime(2026, 3),
+          dataVendaFim: DateTime(2026, 3, 31),
+        );
+        ResumoTotalDiarioVendasRow day(int d) => ResumoTotalDiarioVendasRow(
+          codEmpresa: 1,
+          codFilial: 1,
+          dataVenda: DateTime(2026, 3, d),
+          qtdVendas: d,
+          valorTotalDiarioVenda: 10,
+        );
+        ResumoParcelasMensalRow month(int year) => ResumoParcelasMensalRow(
+          codEmpresa: 1,
+          codFilial: 1,
+          ano: year,
+          mes: 3,
+          anoMes: '$year/03',
+          qtdVendas: 1,
+          valorParcela: 20,
+        );
+        await persister.persistRows(
+          userId: 'u',
+          agentId: 'a',
+          daily: (filter: filter, rows: [day(1)]),
+          monthly: (filter: monthlyFilter, rows: [month(2026)]),
+        );
+        final before = {
+          for (final key in memory.writes) key: await memory.getString(key),
+        };
+        expect(before.length, 3);
+        memory.writes.clear();
+        final persisted = await persister.persistRows(
+          userId: 'u',
+          agentId: 'a',
+          daily: (filter: filter, rows: [day(2), if (!invalidMonth) day(3)]),
+          monthly: (
+            filter: monthlyFilter,
+            rows: [month(invalidMonth ? 2025 : 2026)],
+          ),
+          cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+        );
+        expect(persisted, isFalse);
+        expect(memory.writes, isEmpty);
+        for (final entry in before.entries) {
+          expect(await memory.getString(entry.key), entry.value);
+        }
+      },
+    );
+  }
 
   test('should write closed day buckets only', () async {
     final filter = ResumoTotalDiarioVendasFilter(

@@ -14,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart';
 
+import 'numbered_report_page_contract.dart';
+
 class _MockAgentQueriesRepository extends Mock
     implements AgentQueriesRepository {}
 
@@ -38,6 +40,28 @@ void main() {
       emptySuccessRetryDelay: Duration.zero,
     );
   });
+
+  testNumberedReportPage(
+    queries: () => agentQueriesRepository,
+    idColumn: 'CodProduto',
+    row: (id) => {
+      'TotalCount': 2,
+      'CodEmpresa': 1,
+      'CodFilial': 1,
+      'NomeFilial': 'Matriz',
+      'CodProduto': id,
+      'NomeProduto': 'Mel',
+      'PrecoVendaProduto': 15.0,
+    },
+    load: (page, size) async {
+      final result = await repository.loadPage(
+        userId: 'user-1',
+        agentId: 'agent-1',
+        filter: MargemProdutoFilter(page: page, pageSize: size),
+      );
+      return result.map((value) => (value.totalCount, value.items.length));
+    },
+  );
 
   test('returns validation failure when filter is invalid', () async {
     final result = await repository.loadPage(

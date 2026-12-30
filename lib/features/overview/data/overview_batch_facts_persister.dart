@@ -46,7 +46,7 @@ final class OverviewBatchFactsPersister {
     final clock = _clock();
     final writes = <AgentQueryFactWrite>[];
 
-    void collect<Filter, Row>(
+    bool collect<Filter, Row>(
       AgentQueryCacheStrategy<Filter, Row> strategy,
       Filter filter,
       List<Row> rows,
@@ -56,7 +56,7 @@ final class OverviewBatchFactsPersister {
             factKind: strategy.factKind,
             writer: strategy.queryKey,
           )) {
-        return;
+        return true;
       }
 
       final plan = strategy.planBuckets(
@@ -64,12 +64,20 @@ final class OverviewBatchFactsPersister {
         clock: clock,
         policy: cachePolicy,
       );
+      // Open days and partial months are valid query results, even though
+      // only closed buckets may be written. Reject dropped rows before any
+      // empty bucket can be interpreted as an eviction.
       final grouped = strategy.groupRowsByBucket(
         rows: rows,
-        bucketIds: plan.closedBucketIds,
+        bucketIds: plan.allBucketIdsInRange,
       );
-      for (final MapEntry(key: bucketId, value: bucketRows)
-          in grouped.entries) {
+      final groupedCount = grouped.values.fold<int>(
+        0,
+        (n, bucket) => n + bucket.length,
+      );
+      if (groupedCount != rows.length) return false;
+      for (final bucketId in plan.closedBucketIds) {
+        final bucketRows = grouped[bucketId]!;
         if (bucketRows.isEmpty && !refresh) continue;
         final key = strategy.storageKey(
           userId: userId,
@@ -87,11 +95,15 @@ final class OverviewBatchFactsPersister {
           schemaVersion: strategy.schemaVersion,
         ));
       }
+      return true;
     }
 
-    if (daily != null) collect(_dailyStrategy, daily.filter, daily.rows);
-    if (monthly != null) {
-      collect(_monthlyStrategy, monthly.filter, monthly.rows);
+    if (daily != null && !collect(_dailyStrategy, daily.filter, daily.rows)) {
+      return false;
+    }
+    if (monthly != null &&
+        !collect(_monthlyStrategy, monthly.filter, monthly.rows)) {
+      return false;
     }
     if (writes.isEmpty && removals.isEmpty) return true;
     return _factsStore.tryWritePayloads(

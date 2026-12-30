@@ -11,6 +11,7 @@ import 'package:colmeia/features/agent_queries/data/models/resumo_parcelas_mensa
 import 'package:colmeia/features/agent_queries/data/models/resumo_produto_venda_lucratividade_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/models/resumo_total_diario_vendas_row_model.dart';
 import 'package:colmeia/features/agent_queries/data/orchestration/agent_query_transport_policy.dart';
+import 'package:colmeia/features/agent_queries/domain/cache/calendar_bucket_closure.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_load_policy_extensions.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_target.dart';
@@ -114,6 +115,8 @@ final class OverviewSectionBatchRunner {
         elapsedMs: elapsedMs,
         execution: batchOutcome.execution!,
         indexes: batch.indexes,
+        dailyTotalFilter: dailyTotalFilter,
+        mensalFilter: mensalFilter,
       ),
       cached: cachedSections,
     );
@@ -238,13 +241,33 @@ final class OverviewSectionBatchRunner {
     required int elapsedMs,
     required AgentSqlBatchExecutionResult execution,
     required OverviewSectionBatchCommandIndexes indexes,
+    required ResumoTotalDiarioVendasFilter dailyTotalFilter,
+    required ResumoParcelasMensalFilter mensalFilter,
   }) {
     final byIndex = execution.indexByCommand();
 
+    // Monthly SQL may use a wider history than the daily chart. Validate
+    // during mapping so a bad row fails just its section, even without Hive.
+    final start = mensalFilter.dataVendaInicio;
+    final end = mensalFilter.dataVendaFim;
+    final firstMonth = DateTime(start.year, start.month);
+    final lastMonth = DateTime(end.year, end.month);
     final monthly = OverviewSqlBatchItemRowsMapper.mapRowsForOptionalIndex(
       byIndex,
       indexes.monthly,
-      (row) => ResumoParcelasMensalRowModel.fromMap(row).toEntity(),
+      (row) {
+        final item = ResumoParcelasMensalRowModel.fromMap(row).toEntity();
+        final month = DateTime(item.ano, item.mes);
+        if (item.mes < 1 ||
+            item.mes > 12 ||
+            month.isBefore(firstMonth) ||
+            month.isAfter(lastMonth)) {
+          throw const FormatException(
+            'Monthly overview row outside requested period',
+          );
+        }
+        return item;
+      },
       maxRows: math.min(
         _maxRows,
         AgentQueriesBoundedResultMaxRows.resumoParcelasMensal,
@@ -256,10 +279,25 @@ final class OverviewSectionBatchRunner {
       (row) => ResumoParcelasDiaSemanaRowModel.fromMap(row).toEntity(),
       maxRows: _maxRows,
     );
+    final firstDay = CalendarBucketClosure.startOfDay(
+      dailyTotalFilter.dataVendaInicio,
+    );
+    final lastDay = CalendarBucketClosure.startOfDay(
+      dailyTotalFilter.dataVendaFim,
+    );
     final daily = OverviewSqlBatchItemRowsMapper.mapRowsForOptionalIndex(
       byIndex,
       indexes.daily,
-      (row) => ResumoTotalDiarioVendasRowModel.fromMap(row).toEntity(),
+      (row) {
+        final item = ResumoTotalDiarioVendasRowModel.fromMap(row).toEntity();
+        if (item.dataVenda.isBefore(firstDay) ||
+            item.dataVenda.isAfter(lastDay)) {
+          throw const FormatException(
+            'Daily overview row outside requested period',
+          );
+        }
+        return item;
+      },
       maxRows: math.min(
         _maxRows,
         AgentQueriesBoundedResultMaxRows.resumoTotalDiarioVendas,

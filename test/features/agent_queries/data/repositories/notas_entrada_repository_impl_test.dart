@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:result_dart/result_dart.dart';
 
+import 'numbered_report_page_contract.dart';
+
 class _MockAgentQueriesRepository extends Mock
     implements AgentQueriesRepository {}
 
@@ -29,6 +31,22 @@ void main() {
     agentQueriesRepository = _MockAgentQueriesRepository();
     repository = NotasEntradaRepositoryImpl(agentQueriesRepository);
   });
+
+  testNumberedReportPage(
+    queries: () => agentQueriesRepository,
+    idColumn: 'CompraId',
+    purchaseTotals: true,
+    row: (id) =>
+        _row(compraId: id, dataLancamento: '2026-04-01', totalCount: 2),
+    load: (page, size) async {
+      final result = await repository.loadPage(
+        userId: 'user-1',
+        agentId: 'agent-1',
+        filter: NotasEntradaFilter(page: page, pageSize: size),
+      );
+      return result.map((value) => (value.totalCount, value.items.length));
+    },
+  );
 
   test('rejects more rows than the numbered SQL page allows', () async {
     when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
@@ -69,8 +87,10 @@ void main() {
     when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
       (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
         AgentSqlExecutionResult(
-          rows: <Map<String, dynamic>>[],
-          rowCount: 0,
+          rows: [
+            {'TotalCount': 0, 'TotalValorCompra': 0},
+          ],
+          rowCount: 1,
         ),
       ),
     );
@@ -142,6 +162,7 @@ void main() {
       filter: NotasEntradaFilter(
         dataLancamentoInicio: DateTime(2026, 2),
         dataLancamentoFim: DateTime(2026, 2, 28),
+        pageSize: 1,
       ),
     );
 
@@ -185,8 +206,10 @@ void main() {
     when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
       (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
         AgentSqlExecutionResult(
-          rows: <Map<String, dynamic>>[],
-          rowCount: 0,
+          rows: [
+            {'TotalCount': 0, 'TotalValorCompra': 0},
+          ],
+          rowCount: 1,
         ),
       ),
     );
@@ -218,8 +241,10 @@ void main() {
     when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
       (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
         AgentSqlExecutionResult(
-          rows: <Map<String, dynamic>>[],
-          rowCount: 0,
+          rows: [
+            {'TotalCount': 0, 'TotalValorCompra': 0},
+          ],
+          rowCount: 1,
         ),
       ),
     );
@@ -247,8 +272,10 @@ void main() {
     when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
       (_) async => const Success<AgentSqlExecutionResult, AppFailure>(
         AgentSqlExecutionResult(
-          rows: <Map<String, dynamic>>[],
-          rowCount: 0,
+          rows: [
+            {'TotalCount': 0, 'TotalValorCompra': 0},
+          ],
+          rowCount: 1,
         ),
       ),
     );
