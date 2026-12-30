@@ -2,6 +2,8 @@ import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/core/network/dio_transient_hub_error.dart';
+import 'package:colmeia/features/agent_queries/data/scheduling/cache_refresh_lock.dart';
+import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_ports.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_remote_datasource.dart';
 import 'package:colmeia/features/client_agents/data/models/client_agent_token_request_dto.dart';
 import 'package:colmeia/features/client_agents/data/storage/local_agent_client_token_store.dart';
@@ -31,6 +33,79 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
   final ClientAgentTokenRemoteDataSource _remoteDataSource;
   final LocalAgentClientTokenStore _localStore;
 
+  // GETs may overlap a PUT. Only serialize mutations for the same storage
+  // key, and keep a generation only while somebody is reading that key.
+  final CacheRefreshLock _locks = createCacheRefreshLock();
+  final _reads = <String, _TokenReadGeneration>{};
+
+  String _key(String user, String agent) =>
+      'client-token/${Uri.encodeComponent(user.trim())}/${Uri.encodeComponent(agent.trim())}';
+
+  _TokenReadGeneration _beginRead(String user, String agent) {
+    final key = _key(user, agent);
+    final generation = _reads.putIfAbsent(key, () => _TokenReadGeneration(key));
+    generation.readers++;
+    return generation;
+  }
+
+  void _endRead(_TokenReadGeneration generation) {
+    generation.readers--;
+    if (generation.readers == 0 && !generation.obsolete) {
+      _reads.remove(generation.key);
+    }
+  }
+
+  // Called under the per-link lock. A secure-storage read can start while
+  // the old value is still on disk, so keep this generation closed until
+  // the mutation finishes.
+  Future<void> _replaceLocalToken(
+    String user,
+    String agent,
+    String? token,
+  ) async {
+    final key = _key(user, agent);
+    _reads.putIfAbsent(key, () => _TokenReadGeneration(key)).obsolete = true;
+    try {
+      await _syncLocalCache(userId: user, agentId: agent, token: token);
+    } finally {
+      _reads.remove(key);
+    }
+  }
+
+  Future<String?> _putToken(
+    String user,
+    String agent,
+    ClientAgentTokenRequestDto request,
+  ) {
+    final key = _key(user, agent);
+    return _locks.run(key, () async {
+      final response = await _remoteDataSource.putClientAgentToken(
+        agentId: agent,
+        request: request,
+      );
+      final token = request.clientToken == null
+          ? null
+          : _normalize(response.clientToken);
+      await _replaceLocalToken(user, agent, token);
+      return token;
+    });
+  }
+
+  Future<bool> _mirrorRead(
+    _TokenReadGeneration generation,
+    String user,
+    String agent,
+    String? token,
+  ) => _locks.run(generation.key, () async {
+    if (generation.obsolete) return false;
+    if (token == null) {
+      await _replaceLocalToken(user, agent, null);
+    } else {
+      await _syncLocalCache(userId: user, agentId: agent, token: token);
+    }
+    return true;
+  });
+
   @override
   Future<AppResult<ClientAgentTokenSnapshot>> getToken({
     required String userId,
@@ -46,16 +121,21 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
       );
     }
 
+    final generation = _beginRead(userId, trimmedAgentId);
     try {
       final response = await _remoteDataSource.fetchClientAgentToken(
         agentId: trimmedAgentId,
       );
       final normalized = _normalize(response.clientToken);
-      await _syncLocalCache(
-        userId: userId,
-        agentId: trimmedAgentId,
-        token: normalized,
+      final accepted = await _mirrorRead(
+        generation,
+        userId,
+        trimmedAgentId,
+        normalized,
       );
+      if (!accepted || (normalized != null && generation.obsolete)) {
+        return const Failure(OperationCancelledFailure());
+      }
       return Success<ClientAgentTokenSnapshot, AppFailure>(
         ClientAgentTokenSnapshot(token: normalized),
       );
@@ -69,6 +149,7 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
       };
       if (await _canUseCachedToken(
         error,
+        generation: generation,
         userId: userId,
         agentId: trimmedAgentId,
       )) {
@@ -76,7 +157,7 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
           userId: userId,
           agentId: trimmedAgentId,
         );
-        if (cached != null) {
+        if (cached != null && !generation.obsolete) {
           AppLogger.warning(
             'Client agent token GET failed; serving from local cache',
             context: context,
@@ -109,6 +190,8 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
           context: context,
         ),
       );
+    } finally {
+      _endRead(generation);
     }
   }
 
@@ -146,16 +229,7 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
     }
 
     try {
-      final response = await _remoteDataSource.putClientAgentToken(
-        agentId: trimmedAgentId,
-        request: request,
-      );
-      final normalized = _normalize(response.clientToken);
-      await _syncLocalCache(
-        userId: userId,
-        agentId: trimmedAgentId,
-        token: normalized,
-      );
+      final normalized = await _putToken(userId, trimmedAgentId, request);
       return Success<ClientAgentTokenSnapshot, AppFailure>(
         ClientAgentTokenSnapshot(token: normalized),
       );
@@ -212,14 +286,10 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
     }
 
     try {
-      await _remoteDataSource.putClientAgentToken(
-        agentId: trimmedAgentId,
-        request: const ClientAgentTokenRequestDto(clientToken: null),
-      );
-      await _syncLocalCache(
-        userId: userId,
-        agentId: trimmedAgentId,
-        token: null,
+      await _putToken(
+        userId,
+        trimmedAgentId,
+        const ClientAgentTokenRequestDto(clientToken: null),
       );
       return const Success<Unit, AppFailure>(unit);
     } on DioException catch (error, stackTrace) {
@@ -272,9 +342,26 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
       return <String, String>{};
     }
 
+    final generations = {
+      for (final agent in normalizedAgentIds) agent: _beginRead(userId, agent),
+    };
+    try {
+      final tokens = await _readTokens(userId, generations);
+      // A PUT may have completed while another agent was being hydrated.
+      tokens.removeWhere((agent, _) => generations[agent]!.obsolete);
+      return tokens;
+    } finally {
+      generations.values.forEach(_endRead);
+    }
+  }
+
+  Future<Map<String, String>> _readTokens(
+    String userId,
+    Map<String, _TokenReadGeneration> generations,
+  ) async {
     final localRecords = await _localStore.readManyRecords(
       userId: userId,
-      agentIds: normalizedAgentIds,
+      agentIds: generations.keys,
     );
     final now = DateTime.now().toUtc();
     final freshTokens = <String, String>{};
@@ -286,7 +373,7 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
         staleTokens[entry.key] = entry.value.token;
       }
     }
-    final idsToHydrate = normalizedAgentIds
+    final idsToHydrate = generations.keys
         .where((agentId) => !freshTokens.containsKey(agentId))
         .toList(growable: false);
     if (idsToHydrate.isEmpty) {
@@ -309,6 +396,7 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
             userId: userId,
             agentId: agentId,
             staleToken: staleTokens[agentId],
+            generation: generations[agentId]!,
           ),
         ),
       );
@@ -332,18 +420,16 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
     required String userId,
     required String agentId,
     required String? staleToken,
+    required _TokenReadGeneration generation,
   }) async {
+    if (generation.obsolete) return _ReadManyHydrationResult.missing(agentId);
     try {
       final response = await _remoteDataSource.fetchClientAgentToken(
         agentId: agentId,
       );
       final normalized = _normalize(response.clientToken);
       try {
-        await _syncLocalCache(
-          userId: userId,
-          agentId: agentId,
-          token: normalized,
-        );
+        await _mirrorRead(generation, userId, agentId, normalized);
       } on Object catch (error, stackTrace) {
         AppLogger.warning(
           'Client token readMany hydration cache sync failed',
@@ -363,6 +449,7 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
     } on Object catch (error, stackTrace) {
       final allowCached = await _canUseCachedToken(
         error,
+        generation: generation,
         userId: userId,
         agentId: agentId,
       );
@@ -385,14 +472,18 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
 
   Future<bool> _canUseCachedToken(
     Object error, {
+    required _TokenReadGeneration generation,
     required String userId,
     required String agentId,
   }) async {
-    if (error is! DioException) return false;
+    if (generation.obsolete || error is! DioException) return false;
     final status = error.response?.statusCode;
     if (isDioUnauthorizedOrForbidden(error) || status == 404) {
       try {
-        await _localStore.delete(userId: userId, agentId: agentId);
+        await _locks.run(generation.key, () async {
+          if (generation.obsolete) return;
+          await _replaceLocalToken(userId, agentId, null);
+        });
       } on Object catch (cacheError, stackTrace) {
         // Keep the original authorization failure even if storage is unavailable.
         AppLogger.warning(
@@ -434,6 +525,13 @@ class RemoteAgentClientTokenRepository implements AgentClientTokenRepository {
     final trimmed = raw.trim();
     return trimmed.isEmpty ? null : trimmed;
   }
+}
+
+final class _TokenReadGeneration {
+  _TokenReadGeneration(this.key);
+  final String key;
+  int readers = 0;
+  bool obsolete = false;
 }
 
 enum _ReadManyHydrationKind { token, missing, preserveStale }

@@ -1331,6 +1331,72 @@ void main() {
     },
   );
 
+  group('approved agent identity', () {
+    final other = ClientApprovedAgentDetailResponseDto(
+      agent: ClientAccessibleAgentDto.fromJson({
+        'agentId': 'other',
+        'name': 'Other',
+        'status': 'active',
+        'is_hub_connected': true,
+        'createdAt': '2020-01-01T00:00:00.000Z',
+        'updatedAt': '2020-01-01T00:00:00.000Z',
+      }),
+    );
+
+    test('should not cache a different agent when probing a link', () async {
+      when(() => remote.fetchApprovedAgentDetailOrNull('requested'))
+          .thenAnswer((_) async => other);
+      final result = await repository.probeApprovedAgentLink(
+        userId: 'user-1',
+        agentId: 'requested',
+      );
+      expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+      verifyZeroInteractions(local);
+    });
+
+    test(
+      'should reject mismatched detail before saving or falling back',
+      () async {
+        when(() => remote.fetchApprovedAgentById('requested'))
+            .thenAnswer((_) async => other);
+        final result = await repository.loadApprovedAgentById(
+          userId: 'user-1',
+          agentId: 'requested',
+        );
+        expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+        verifyZeroInteractions(local);
+      },
+    );
+
+    test('should not return mismatched cached detail when offline', () async {
+      when(() => remote.fetchApprovedAgentById('requested'))
+          .thenThrow(const NetworkFailure(message: 'offline'));
+      when(
+        () => local.readApprovedAgentDetail(
+          userId: 'user-1',
+          agentId: 'requested',
+        ),
+      ).thenAnswer((_) async => other);
+      when(
+        () => local.readOnlineAgents(
+          userId: 'user-1',
+          maxAge: any(named: 'maxAge'),
+        ),
+      ).thenAnswer((_) async => null);
+      final result = await repository.loadApprovedAgentById(
+        userId: 'user-1',
+        agentId: 'requested',
+      );
+      expect(result.exceptionOrNull(), isA<NetworkFailure>());
+      verifyNever(
+        () => local.readOnlineAgents(
+          userId: 'user-1',
+          maxAge: any(named: 'maxAge'),
+        ),
+      );
+    });
+  });
+
   test(
     'probeApprovedAgentLink persists detail when remote returns a profile',
     () async {

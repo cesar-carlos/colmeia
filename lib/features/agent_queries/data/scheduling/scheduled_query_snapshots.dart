@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
+import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_result_completeness.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
+import 'package:colmeia/features/agent_queries/domain/agent_sql_rpc_failure_ui_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
@@ -139,12 +141,14 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     this._delegate,
     this._store,
     this._presence,
-    this._online,
-  );
+    this._online, {
+    this._onRevoked,
+  });
   final AgentQueriesRepository _delegate;
   final CacheRefreshScheduleRepository _store;
   final CacheRefreshPresence _presence;
   final bool Function() _online;
+  final Future<void> Function(String user, String agent)? _onRevoked;
 
   // Keep one user revision, including misses. Share the first scan across
   // simultaneous reads. Presence and publication are still checked per hit.
@@ -220,6 +224,20 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     try {
       final value = await _read(user, agent, key, kind, decode);
       return value == null ? null : Success(value);
+    } on AuthorizationFailure catch (failure) {
+      if (user != null) {
+        try {
+          await _onRevoked?.call(user, agent);
+        } on Object catch (error, stack) {
+          // Cleanup failures must never turn a denial into a cache miss.
+          AppLogger.warning(
+            'cache.refresh.revocation_cleanup_failed',
+            context: {'errorType': error.runtimeType.toString()},
+            stackTrace: stack,
+          );
+        }
+      }
+      return Failure(failure);
     } on Object catch (error, stackTrace) {
       return Failure(
         mapToAppFailure(
@@ -258,10 +276,17 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
       if (data is! Map || data['queries'] is! Map) continue;
       final entry = (data['queries'] as Map)[key];
       if (entry is! Map<String, dynamic> || entry['kind'] != kind) continue;
-      if (await _presence.reconcile(user, agent) !=
-          RefreshAgentAvailability.online) {
-        return null;
+      final availability = await _presence.reconcile(user, agent);
+      if (availability == RefreshAgentAvailability.denied) {
+        throw const AuthorizationFailure(
+          message: 'agent_access_revoked',
+          context: {
+            AgentSqlRpcFailureUiKey.field:
+                AgentSqlRpcFailureUiKey.permissionDenied,
+          },
+        );
       }
+      if (availability != RefreshAgentAvailability.online) return null;
       // Recheck after authorization: logout/edit may have removed this generation.
       final current = await _store.read(
         user,

@@ -71,6 +71,7 @@ class DelayedScheduleRepository extends LocalCacheRefreshScheduleRepository {
 
 class Executor implements ScheduledReportRefreshExecutor {
   final calls = <String>[];
+  final scopes = <String, AgentQueriesCancelScope>{};
   final waiting = <String, Completer<void>>{};
   final errors = <String, AppFailure>{};
   @override
@@ -80,6 +81,7 @@ class Executor implements ScheduledReportRefreshExecutor {
     AgentQueriesCancelScope scope,
   ) async {
     calls.add(s.id);
+    scopes[s.id] = scope;
     await waiting[s.id]?.future;
     if (errors[s.id] case final error?) throw error;
     return {'value': s.id};
@@ -427,6 +429,34 @@ void main() {
     );
     expect(() => fixed.validate(now), throwsA(isA<ValidationFailure>()));
   });
+  test('foreground denial cancels only the affected refresh and discards its snapshot', () async {
+    await store.save(schedule('a', 'A'));
+    await store.save(schedule('b', 'B'));
+    await store.save(schedule('a', 'A', user: 'other'));
+    for (final user in ['user', 'other']) {
+      await store.commit(
+        (await store.read(user, 'a'))!,
+        const CacheRefreshState(),
+        snapshot: {'old': true},
+      );
+    }
+    executor.waiting['a'] = Completer<void>();
+    executor.waiting['b'] = Completer<void>();
+    coordinator.start('user');
+    await until(() => executor.calls.length == 2);
+    await coordinator.revokeAgentAccess('user', 'A');
+    expect(executor.scopes['a']!.isCancelled, isTrue);
+    expect(executor.scopes['b']!.isCancelled, isFalse);
+    executor.waiting['a']!.complete();
+    executor.waiting['b']!.complete();
+    await until(() => coordinator.runningIds.isEmpty);
+    final revoked = (await store.read('user', 'a'))!;
+    expect(revoked.snapshot, isNull);
+    expect(revoked.state.status, CacheRefreshStatus.accessUnavailable);
+    expect((await store.read('user', 'b'))!.snapshot, isNotNull);
+    expect((await store.read('other', 'a'))!.snapshot, {'old': true});
+  });
+
   test(
     'revocation during execution discards all snapshots for only that agent',
     () async {

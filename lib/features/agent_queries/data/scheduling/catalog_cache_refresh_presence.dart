@@ -23,8 +23,11 @@ class CatalogCacheRefreshPresence implements CacheRefreshPresence {
       );
     }
     final probe = result.getOrThrow();
-    if (!probe.isLinked) return RefreshAgentAvailability.denied;
-    return switch (probe.agent!.connectionStatus) {
+    final linked = probe.agent;
+    if (linked == null || linked.agentId != agent || agent.trim().isEmpty) {
+      return RefreshAgentAvailability.denied;
+    }
+    return switch (linked.connectionStatus) {
       AgentConnectionStatus.online => RefreshAgentAvailability.online,
       AgentConnectionStatus.offline => RefreshAgentAvailability.offline,
       _ => RefreshAgentAvailability.unknown,

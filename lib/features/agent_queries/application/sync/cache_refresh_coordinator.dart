@@ -99,6 +99,39 @@ class CacheRefreshCoordinator {
     _manual.remove(id);
   }
 
+  /// A foreground snapshot read and a scheduled refresh can both discover
+  /// revocation. Invalidate the live caches even if schedule storage fails.
+  Future<void> revokeAgentAccess(String user, String agent) async {
+    if (_user == user) _running[agent]?.scope.cancelAll();
+    try {
+      await _clearRevokedAgent(user, agent);
+    } finally {
+      _emit();
+    }
+  }
+
+  Future<void> _clearRevokedAgent(String user, String agent) async {
+    await Future.wait<void>([
+      _discardAgentSnapshots(user, agent),
+      ?onRevoked?.call(user, agent),
+    ]);
+  }
+
+  Future<void> _discardAgentSnapshots(String user, String agent) async {
+    for (final record in await repository.list(user)) {
+      if (record.schedule.agentId != agent || record.isQuarantined) continue;
+      await repository.commit(
+        record,
+        CacheRefreshState(
+          status: CacheRefreshStatus.accessUnavailable,
+          lastSuccess: record.state.lastSuccess,
+          reason: 'access_denied',
+        ),
+        discardSnapshot: true,
+      );
+    }
+  }
+
   void requestNow(String id) {
     if (runningIds.contains(id)) return;
     _manual.add(id);
@@ -330,8 +363,10 @@ class CacheRefreshCoordinator {
               onSessionRejected?.call();
               return;
             }
-            final denied =
-                failure is AuthorizationFailure || failure is SessionFailure;
+            if (failure is AuthorizationFailure) {
+              await _clearRevokedAgent(schedule.userId, schedule.agentId);
+              return;
+            }
             final invalid = failure is ValidationFailure;
             final count = current.state.failures + 1;
             final seconds = min(900, 30 * pow(2, min(count - 1, 5))).toInt();
@@ -358,9 +393,7 @@ class CacheRefreshCoordinator {
             await repository.commit(
               current,
               CacheRefreshState(
-                status: denied
-                    ? CacheRefreshStatus.accessUnavailable
-                    : invalid
+                status: invalid
                     ? CacheRefreshStatus.paused
                     : offline
                     ? CacheRefreshStatus.waitingAgent
@@ -369,32 +402,13 @@ class CacheRefreshCoordinator {
                 nextAttempt: retry,
                 failures: count,
                 durationMs: started.elapsedMilliseconds,
-                reason: denied
-                    ? 'access_denied'
-                    : invalid
+                reason: invalid
                     ? 'invalid_filters'
                     : failure is StorageFailure
                     ? 'storage_unavailable'
                     : 'refresh_failed',
               ),
-              discardSnapshot: denied,
             );
-            if (denied) {
-              for (final other in await repository.list(schedule.userId)) {
-                if (other.schedule.agentId == schedule.agentId) {
-                  await repository.commit(
-                    other,
-                    CacheRefreshState(
-                      status: CacheRefreshStatus.accessUnavailable,
-                      lastSuccess: other.state.lastSuccess,
-                      reason: 'access_denied',
-                    ),
-                    discardSnapshot: true,
-                  );
-                }
-              }
-              await onRevoked?.call(schedule.userId, schedule.agentId);
-            }
             AppLogger.warning(
               'cache.refresh.failed',
               context: {

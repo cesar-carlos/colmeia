@@ -4,6 +4,7 @@ import 'package:checks/checks.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching_agent_queries_repository.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/coalescing_agent_queries_repository.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_bridge_pagination.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
@@ -23,7 +24,94 @@ void main() {
     clientToken: 'token-1',
   );
 
+  test('should keep in-flight cache writes for unrelated agents', () async {
+    final barrier = Completer<void>();
+    final delegate = _SequenceAgentQueriesRepository()
+      ..barrier = barrier.future
+      ..enqueue(_successResult(rowCount: 1))
+      ..enqueue(_successResult(rowCount: 2));
+    final repo = CachingAgentQueriesRepository(delegate: delegate);
+    final first = baseRequest.copyWith(requestingUserId: 'user');
+    final other = first.copyWith(agentId: 'other');
+    final denied = repo.executeSql(first);
+    final allowed = repo.executeSql(other);
+    repo.invalidateAgent('user', 'agent-1');
+    barrier.complete();
+    expect((await denied).exceptionOrNull(), isA<AuthorizationFailure>());
+    expect((await allowed).isSuccess(), isTrue);
+    expect((await repo.executeSql(other)).getOrThrow().rowCount, 2);
+    expect(repo.cacheSize, 1);
+    expect(repo.cacheHits, 1);
+  });
+
+  test('should invalidate only cached queries for the revoked link', () async {
+    final delegate = _SequenceAgentQueriesRepository()
+      ..enqueue(_successResult(rowCount: 1))
+      ..enqueue(_successResult(rowCount: 2))
+      ..enqueue(_successResult(rowCount: 3))
+      ..enqueueBatch(_successBatchResult());
+    final repo = CachingAgentQueriesRepository(delegate: delegate);
+    final request = baseRequest.copyWith(requestingUserId: 'user');
+    final otherAgent = request.copyWith(agentId: 'other');
+    final otherUser = request.copyWith(requestingUserId: 'other');
+    await repo.executeSql(request);
+    await repo.executeSql(otherAgent);
+    await repo.executeSql(otherUser);
+    await repo.executeSqlBatch(
+      const AgentSqlExecuteBatchRequest(
+        agentId: 'agent-1',
+        requestingUserId: 'user',
+        commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT 1')],
+      ),
+    );
+    expect(repo.cacheSize, 4);
+    repo.invalidateAgent('user', 'agent-1');
+    expect(repo.cacheSize, 2);
+    expect((await repo.executeSql(otherAgent)).getOrThrow().rowCount, 2);
+    expect((await repo.executeSql(otherUser)).getOrThrow().rowCount, 3);
+    expect(repo.cacheHits, 2);
+    delegate.enqueue(_successResult(rowCount: 4));
+    expect((await repo.executeSql(request)).getOrThrow().rowCount, 4);
+  });
+
   for (final batch in <bool>[false, true]) {
+    test(
+      'should detach all waiting callers on revocation (batch: $batch)',
+      () async {
+        final barrier = Completer<void>();
+        final delegate = _SequenceAgentQueriesRepository()
+          ..barrier = barrier.future
+          ..enqueue(_successResult(rowCount: 1))
+          ..enqueue(_successResult(rowCount: 2))
+          ..enqueueBatch(_successBatchResult())
+          ..enqueueBatch(_successBatchResult());
+        final pending = CoalescingAgentQueriesRepository(delegate: delegate);
+        final repo = CachingAgentQueriesRepository(delegate: pending);
+        final request = baseRequest.copyWith(requestingUserId: 'user');
+        const commands = AgentSqlExecuteBatchRequest(
+          requestingUserId: 'user',
+          agentId: 'agent-1',
+          commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT 1')],
+        );
+        Future<AppFailure?> run() async => batch
+            ? (await repo.executeSqlBatch(commands)).exceptionOrNull()
+            : (await repo.executeSql(request)).exceptionOrNull();
+
+        final first = run();
+        final duplicate = run();
+        expect(pending.coalescedCount, 1);
+        pending.invalidateAgent('user', 'agent-1');
+        repo.invalidateAgent('user', 'agent-1');
+        final after = run();
+        barrier.complete();
+        expect(await first, isA<AuthorizationFailure>());
+        expect(await duplicate, isA<AuthorizationFailure>());
+        expect(await after, isNull);
+        expect(batch ? delegate.batchCallCount : delegate.callCount, 2);
+        expect(repo.cacheSize, 1);
+      },
+    );
+
     for (final cancel in <bool>[false, true]) {
       test(
         'should not cache an invalidated in-flight result (batch: $batch, cancel: $cancel)',

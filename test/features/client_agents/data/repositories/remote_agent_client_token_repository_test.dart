@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
@@ -185,6 +186,233 @@ void main() {
         },
       );
     }
+  });
+
+  group('overlapping token operations', () {
+    late Completer<void> started;
+    late Completer<ClientAgentTokenResponseDto> pending;
+    late Map<String, String> stored;
+    const key = 'colmeia.agent_client_token.v1|$userId|$agentId';
+    const old = ClientAgentTokenResponseDto(
+      agentId: agentId,
+      clientToken: 'old',
+    );
+
+    setUp(() {
+      started = Completer<void>();
+      pending = Completer<ClientAgentTokenResponseDto>();
+      stored = {};
+      when(() => secure.read(key: any(named: 'key')))
+          .thenAnswer((call) async => stored[call.namedArguments[#key]]);
+      when(
+        () => secure.write(
+          key: any(named: 'key'),
+          value: any(named: 'value'),
+        ),
+      ).thenAnswer((call) async {
+        stored[call.namedArguments[#key] as String] =
+            call.namedArguments[#value] as String;
+      });
+      when(() => secure.delete(key: any(named: 'key')))
+          .thenAnswer((call) async {
+            stored.remove(call.namedArguments[#key]);
+          });
+      when(() => remote.fetchClientAgentToken(agentId: agentId))
+          .thenAnswer((_) {
+            started.complete();
+            return pending.future;
+          });
+      when(
+        () => remote.putClientAgentToken(
+          agentId: agentId,
+          request: any(named: 'request'),
+        ),
+      ).thenAnswer((call) async {
+        final request =
+            call.namedArguments[#request] as ClientAgentTokenRequestDto;
+        return ClientAgentTokenResponseDto(
+          agentId: agentId,
+          clientToken: request.clientToken,
+        );
+      });
+    });
+
+    Future<void> remove() async {
+      final result = await repository.removeToken(
+        userId: userId,
+        agentId: agentId,
+      );
+      expect(result.isSuccess(), isTrue);
+    }
+
+    Future<void> save() async {
+      final result = await repository.saveToken(
+        userId: userId,
+        agentId: agentId,
+        clientToken: 'new',
+      );
+      expect(result.isSuccess(), isTrue);
+    }
+
+    for (final bulk in [false, true]) {
+      final method = bulk ? 'readMany' : 'getToken';
+      Future<String?> read() async {
+        if (bulk) {
+          return (await repository.readMany(
+            userId: ' $userId ',
+            agentIds: [' $agentId '],
+          ))[agentId];
+        }
+        return (await repository.getToken(
+          userId: ' $userId ',
+          agentId: ' $agentId ',
+        )).getOrNull()?.token;
+      }
+
+      test('$method should discard a late GET after removal', () async {
+        final reading = read();
+        await started.future;
+        await remove();
+        pending.complete(old);
+        expect(await reading, isNull);
+        expect(stored, isEmpty);
+      });
+
+      for (final rejected in [false, true]) {
+        test(
+          '$method should preserve a later save when an old GET completes (403: $rejected)',
+          () async {
+            final reading = read();
+            await started.future;
+            await save();
+            if (rejected) {
+              final request = RequestOptions(path: '/token');
+              pending.completeError(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.badResponse,
+                  response: Response<void>(
+                    requestOptions: request,
+                    statusCode: 403,
+                  ),
+                ),
+              );
+            } else {
+              pending.complete(old);
+            }
+            expect(await reading, isNot('old'));
+            final current = await repository.readMany(
+              userId: userId,
+              agentIds: [agentId],
+            );
+            expect(current[agentId], 'new');
+            verify(() => remote.fetchClientAgentToken(agentId: agentId))
+                .called(1);
+          },
+        );
+      }
+    }
+
+    test(
+      'should ignore a warm token while secure deletion is pending',
+      () async {
+        stored[key] = _storedTokenEnvelope('old', savedAt: DateTime.now());
+        final deleting = Completer<void>();
+        final release = Completer<void>();
+        when(() => secure.delete(key: key)).thenAnswer((_) async {
+          deleting.complete();
+          await release.future;
+          stored.remove(key);
+        });
+        final removing = remove();
+        await deleting.future;
+        final during = await repository.readMany(
+          userId: userId,
+          agentIds: [agentId],
+        );
+        release.complete();
+        await removing;
+        expect(during, isEmpty);
+        expect(stored, isEmpty);
+      },
+    );
+
+    test(
+      'should reject a late token after a newer GET confirms removal',
+      () async {
+        final reading = repository.readMany(
+          userId: userId,
+          agentIds: [agentId],
+        );
+        await started.future;
+        when(() => remote.fetchClientAgentToken(agentId: agentId)).thenAnswer(
+          (_) async => const ClientAgentTokenResponseDto(
+            agentId: agentId,
+            clientToken: null,
+          ),
+        );
+        final empty = await repository.getToken(
+          userId: userId,
+          agentId: agentId,
+        );
+        expect(empty.getOrThrow().token, isNull);
+        pending.complete(old);
+        expect(await reading, isEmpty);
+        expect(stored, isEmpty);
+      },
+    );
+
+    test('should exclude a stale offline fallback after removal', () async {
+      stored[key] = _storedTokenEnvelope('old', savedAt: DateTime.utc(2020));
+      final reading = repository.readMany(userId: userId, agentIds: [agentId]);
+      await started.future;
+      await remove();
+      pending.completeError(
+        DioException(
+          requestOptions: RequestOptions(path: '/token'),
+          type: DioExceptionType.connectionError,
+        ),
+      );
+      expect(await reading, isEmpty);
+    });
+
+    test(
+      'should recheck warm entries while another agent is loading',
+      () async {
+        await localStore.write(
+          userId: userId,
+          agentId: agentId,
+          clientToken: 'old',
+        );
+        when(() => remote.fetchClientAgentToken(agentId: 'other'))
+            .thenAnswer((_) {
+              started.complete();
+              return pending.future;
+            });
+        final reading = repository.readMany(
+          userId: userId,
+          agentIds: [agentId, 'other'],
+        );
+        await started.future;
+        await remove();
+        pending.complete(
+          const ClientAgentTokenResponseDto(
+            agentId: 'other',
+            clientToken: 'keep',
+          ),
+        );
+        expect(await reading, {'other': 'keep'});
+      },
+    );
+
+    test('should keep reads for another user independent', () async {
+      final reading = repository.readMany(userId: 'other', agentIds: [agentId]);
+      await started.future;
+      await remove();
+      pending.complete(old);
+      expect(await reading, {agentId: 'old'});
+      expect(stored.containsKey(key), isFalse);
+    });
   });
 
   group('getToken', () {

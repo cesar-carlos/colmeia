@@ -53,6 +53,7 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
   final DateTime Function() _clock;
   final _entries = <(Type, String), _CacheEntry<Object>>{};
   final _recency = LinkedList<_CacheEntry<Object>>();
+  final _pending = <Object, (String?, String)>{};
 
   int _generation = 0;
   int _cacheHits = 0;
@@ -83,7 +84,6 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
-    final generation = _generation;
     final key = request.skipTransportCache || _maxCacheSize <= 0
         ? null
         : AgentQueriesRequestKey.build(request);
@@ -114,24 +114,14 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     }
 
     _cacheMisses++;
-    final result = await _delegate.executeSql(
-      request,
+    return _load(
+      key: key,
+      scope: (request.trimmedRequestingUserId, request.trimmedAgentId),
       cancelScope: cancelScope,
+      execute: () => _delegate.executeSql(request, cancelScope: cancelScope),
+      canCache: (value) =>
+          AgentSqlResultCompleteness.canCacheUnary(value, request: request),
     );
-
-    if (cancelScope?.isCancelled ?? false) {
-      return const Failure(OperationCancelledFailure());
-    }
-
-    final execution = result.getOrNull();
-    if (generation == _generation &&
-        key != null &&
-        execution != null &&
-        AgentSqlResultCompleteness.canCacheUnary(execution, request: request)) {
-      _store(key, result);
-    }
-
-    return result;
   }
 
   @override
@@ -142,7 +132,6 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
-    final generation = _generation;
     final key = request.skipTransportCache || _maxCacheSize <= 0
         ? null
         : AgentQueriesRequestKey.buildBatch(request);
@@ -169,28 +158,51 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     }
 
     _batchCacheMisses++;
-    final result = await _delegate.executeSqlBatch(
-      request,
+    return _load(
+      key: key,
+      scope: (request.trimmedRequestingUserId, request.trimmedAgentId),
       cancelScope: cancelScope,
+      execute: () =>
+          _delegate.executeSqlBatch(request, cancelScope: cancelScope),
+      canCache: (batch) => AgentSqlResultCompleteness.canCacheBatch(
+        batch,
+        commandCount: request.commands.length,
+        maxRows: request.options?.maxRows,
+      ),
     );
+  }
 
-    if (cancelScope?.isCancelled ?? false) {
-      return const Failure(OperationCancelledFailure());
+  Future<AppResult<T>> _load<T extends Object>({
+    required String? key,
+    required (String?, String) scope,
+    required AgentQueriesCancelScope? cancelScope,
+    required Future<AppResult<T>> Function() execute,
+    required bool Function(T) canCache,
+  }) async {
+    final generation = _generation;
+    final load = Object();
+    _pending[load] = scope;
+    try {
+      final result = await execute();
+      if (cancelScope?.isCancelled ?? false) {
+        return const Failure(OperationCancelledFailure());
+      }
+      if (!_pending.containsKey(load)) {
+        return const Failure(
+          AuthorizationFailure(message: 'agent_access_revoked'),
+        );
+      }
+      final value = result.getOrNull();
+      if (generation == _generation &&
+          key != null &&
+          value != null &&
+          canCache(value)) {
+        _store(key, result, scope);
+      }
+      return result;
+    } finally {
+      _pending.remove(load);
     }
-
-    final batch = result.getOrNull();
-    if (generation == _generation &&
-        key != null &&
-        batch != null &&
-        AgentSqlResultCompleteness.canCacheBatch(
-          batch,
-          commandCount: request.commands.length,
-          maxRows: request.options?.maxRows,
-        )) {
-      _store(key, result);
-    }
-
-    return result;
   }
 
   // Both request types share one access order. Relinking on a hit does not
@@ -212,11 +224,15 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     return entry;
   }
 
-  void _store<T extends Object>(String key, AppResult<T> result) {
+  void _store<T extends Object>(
+    String key,
+    AppResult<T> result,
+    (String?, String) scope,
+  ) {
     final id = (T, key);
     // Concurrent misses for the same request can finish out of order.
     _entries[id]?.unlink();
-    final entry = _CacheEntry<T>(id, result, _clock());
+    final entry = _CacheEntry<T>(id, result, _clock(), scope);
     _entries[id] = entry;
     _recency.add(entry);
     if (_entries.length > _maxCacheSize) {
@@ -247,6 +263,16 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
         normalized.contains('\nfrom filial');
   }
 
+  /// Forget every query variant for this link, including batches and old tokens.
+  void invalidateAgent(String user, String agent) {
+    _pending.removeWhere((_, scope) => scope == (user, agent));
+    _entries.removeWhere((_, entry) {
+      if (entry.scope != (user, agent)) return false;
+      entry.unlink();
+      return true;
+    });
+  }
+
   /// Clears all cached entries. Useful for testing or explicit cache busting.
   void clear() {
     _generation += 1;
@@ -261,8 +287,9 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
 
 final class _CacheEntry<T extends Object>
     extends LinkedListEntry<_CacheEntry<Object>> {
-  _CacheEntry(this.id, this.result, this.cachedAt);
+  _CacheEntry(this.id, this.result, this.cachedAt, this.scope);
 
+  final (String?, String) scope;
   final (Type, String) id;
   final AppResult<T> result;
   final DateTime cachedAt;

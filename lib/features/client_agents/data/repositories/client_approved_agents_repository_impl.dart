@@ -1,3 +1,4 @@
+import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/errors/repository_error_mapping.dart';
 import 'package:colmeia/features/agent_meta/domain/entities/agent_profile_snapshot.dart';
@@ -26,6 +27,12 @@ class ClientApprovedAgentsRepositoryImpl
   final ClientAgentsRemoteDataSource _remoteDataSource;
   final ClientAgentsLocalDataSource _localDataSource;
   final ClientAgentsRepositoryCacheSupport _cacheSupport;
+
+  static void _requireMatchingAgent(String requested, String returned) {
+    if (returned != requested || requested.trim().isEmpty) {
+      throw const AuthorizationFailure(message: 'approved_agent_id_mismatch');
+    }
+  }
 
   @override
   Future<AppResult<PaginatedResult<ClientAgent>>> loadApprovedAgents({
@@ -107,6 +114,7 @@ class ClientApprovedAgentsRepositoryImpl
     return withRepositoryErrorMapping<ClientAgent>(
       action: () async {
         final remote = await _remoteDataSource.fetchApprovedAgentById(agentId);
+        _requireMatchingAgent(agentId, remote.agent.agentId);
         await _localDataSource.saveApprovedAgentDetail(
           userId: userId,
           agentId: agentId,
@@ -123,7 +131,9 @@ class ClientApprovedAgentsRepositoryImpl
           userId: userId,
           agentId: agentId,
         );
-        if (cached == null) {
+        if (cached == null ||
+            cached.agent.agentId != agentId ||
+            agentId.trim().isEmpty) {
           return null;
         }
         final onlineIds = await _cacheSupport.readOnlineAgentIds(
@@ -166,6 +176,7 @@ class ClientApprovedAgentsRepositoryImpl
           );
           return const ClientApprovedAgentProbeOutcome.notLinked();
         }
+        _requireMatchingAgent(agentId, remote.agent.agentId);
         await _localDataSource.saveApprovedAgentDetail(
           userId: userId,
           agentId: agentId,

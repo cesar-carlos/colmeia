@@ -1,8 +1,14 @@
 import 'dart:convert';
 
+import 'package:colmeia/core/cache/app_cache_store.dart';
+import 'package:colmeia/core/di/injector_agent_queries.dart';
+import 'package:colmeia/core/di/injector_cache_refresh.dart';
 import 'package:colmeia/core/di/injector_cache_refresh_reports.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
+import 'package:colmeia/core/pwa/pwa_platform.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_repository_chain_factory.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
+import 'package:colmeia/features/agent_queries/data/repositories/caching_agent_queries_repository.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/margem_produto_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/notas_entrada_itens_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/notas_entrada_repository_impl.dart';
@@ -11,9 +17,12 @@ import 'package:colmeia/features/agent_queries/data/repositories/ranking_produto
 import 'package:colmeia/features/agent_queries/data/repositories/resumo_produto_venda_lucratividade_mensal_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/resumo_produto_venda_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/cache_refresh_lock_native.dart';
+import 'package:colmeia/features/agent_queries/data/scheduling/catalog_cache_refresh_presence.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/local_cache_refresh_schedule_repository.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_query_snapshots.dart';
 import 'package:colmeia/features/agent_queries/data/scheduling/scheduled_report_refresh_executor.dart';
+import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_key_prefix.dart';
+import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_options.dart';
@@ -33,7 +42,13 @@ import 'package:colmeia/features/agent_queries/domain/repositories/resumo_produt
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_ports.dart';
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_report.dart';
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_schedule.dart';
+import 'package:colmeia/features/client_agents/domain/entities/agent_connection_status.dart';
+import 'package:colmeia/features/client_agents/domain/entities/client_agent.dart';
+import 'package:colmeia/features/client_agents/domain/entities/client_approved_agent_probe_outcome.dart';
 import 'package:colmeia/features/client_agents/domain/repositories/agent_client_token_reader.dart';
+import 'package:colmeia/features/client_agents/domain/repositories/client_agents_repository.dart';
+import 'package:colmeia/features/pwa/application/pwa_package_service.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:mocktail/mocktail.dart';
@@ -54,6 +69,14 @@ class Queries extends Mock implements AgentQueriesRepository {}
 class Store extends Mock implements CacheRefreshScheduleRepository {}
 
 class Presence extends Mock implements CacheRefreshPresence {}
+
+class _ApprovedAgents extends Mock implements ClientAgentsRepository {}
+
+class _Platform extends Mock implements PwaPlatform {}
+
+class _Packages extends Mock implements PwaPackageService {}
+
+class _Agent extends Mock implements ClientAgent {}
 
 void main() {
   const request = AgentSqlExecuteRequest(
@@ -994,6 +1017,60 @@ void main() {
         );
       }
 
+      test('should purge the revoked link through the registered query chain', () async {
+        dotenv.loadFromString(envString: 'USE_FAKE_BACKEND=true');
+        addTearDown(dotenv.clean);
+        final getIt = GetIt.asNewInstance();
+        addTearDown(getIt.reset);
+        final platform = _Platform();
+        final packages = _Packages();
+        final approved = _ApprovedAgents();
+        when(() => platform.online).thenReturn(true);
+        when(() => packages.remove('user', 'agent')).thenAnswer((_) async {});
+        when(
+          () =>
+              approved.probeApprovedAgentLink(userId: 'user', agentId: 'agent'),
+        ).thenAnswer(
+          (_) async =>
+              const Success(ClientApprovedAgentProbeOutcome.notLinked()),
+        );
+        getIt
+          ..registerSingleton<AppCacheStore>(memory)
+          ..registerSingleton<PwaPlatform>(platform)
+          ..registerSingleton<PwaPackageService>(packages)
+          ..registerSingleton<ClientAgentsRepository>(approved)
+          ..registerSingleton<ClientApprovedAgentsRepository>(approved);
+        registerInjectorCacheRefresh(getIt);
+        registerInjectorAgentQueries(getIt);
+        await getIt.unregister<CacheRefreshScheduleRepository>();
+        getIt.registerSingleton<CacheRefreshScheduleRepository>(writer);
+        await writer.save(schedule);
+        await publish(42);
+        final sqlCache = getIt<AgentQueriesRepositoryChain>().cachingRepository;
+        await sqlCache.executeSql(request);
+        expect(sqlCache.cacheSize, 1);
+        final facts = getIt<AgentQueryFactsStore>();
+        String fact(String id) =>
+            '${AgentQueryFactsKeyPrefix.forAgent(userId: 'user', agentId: id)}dailySales:day';
+        for (final id in ['agent', 'other']) {
+          await facts.writePayload(
+            storageKey: fact(id),
+            payload: [42],
+            schemaVersion: 1,
+          );
+        }
+
+        final result = await getIt<AgentQueriesRepository>().executeSql(
+          request,
+        );
+        expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+        expect(sqlCache.cacheSize, 0);
+        expect((await writer.read('user', 'job'))!.snapshot, isNull);
+        expect(await facts.readPayload(storageKey: fact('agent')), isNull);
+        expect(await facts.readPayload(storageKey: fact('other')), [42]);
+        verify(() => packages.remove('user', 'agent')).called(1);
+      });
+
       test('should read one payload for concurrent SQL and batch requests and recheck every permission', () async {
         await writer.save(schedule);
         await publish(42);
@@ -1024,8 +1101,9 @@ void main() {
 
         when(() => presence.reconcile('user', 'agent'))
             .thenAnswer((_) async => RefreshAgentAvailability.denied);
-        expect(await readValue(), 12);
-        verify(() => queries.executeSql(request)).called(1);
+        final denied = await repository.executeSql(request);
+        expect(denied.exceptionOrNull(), isA<AuthorizationFailure>());
+        verifyZeroInteractions(queries);
         expect(payloadReads(), hasLength(1));
       });
 
@@ -1124,6 +1202,13 @@ void main() {
               request,
               cancelScope: scope,
             )).exceptionOrNull();
+
+      test('$mode should stop before SQL when access is denied', () async {
+        when(() => presence.reconcile('user', 'agent'))
+            .thenAnswer((_) async => RefreshAgentAvailability.denied);
+        expect(await execute(), isA<AuthorizationFailure>());
+        verifyZeroInteractions(queries);
+      });
 
       test(
         '$mode preserves network failure and retry metadata without SQL fallback',
@@ -1280,18 +1365,70 @@ void main() {
   );
 
   test(
-    'should fall back to the original request when access is denied',
+    'should reject a warm SQL cache hit when access is denied',
     () async {
       await seed();
+      final cache = CachingAgentQueriesRepository(delegate: queries);
+      await cache.executeSql(request);
+      expect(cache.cacheSize, 1);
+      repository = ScheduledQuerySnapshots(
+        cache,
+        store,
+        presence,
+        () => true,
+        onRevoked: (user, agent) async => cache.invalidateAgent(user, agent),
+      );
       when(() => presence.reconcile('user', 'agent'))
           .thenAnswer((_) async => RefreshAgentAvailability.denied);
-      when(() => queries.executeSql(scheduledOnly)).thenAnswer(
-        (_) async => const Failure(NetworkFailure(message: 'no access')),
+      final result = await repository.executeSql(request);
+      expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+      expect(cache.cacheHits, 0);
+      expect(cache.cacheSize, 0);
+      verify(() => presence.reconcile('user', 'agent')).called(1);
+      verify(() => queries.executeSql(request)).called(1);
+    },
+  );
+
+  test('should preserve denial when revocation cleanup fails', () async {
+    await seed();
+    when(() => presence.reconcile('user', 'agent'))
+        .thenAnswer((_) async => RefreshAgentAvailability.denied);
+    repository = ScheduledQuerySnapshots(
+      queries,
+      store,
+      presence,
+      () => true,
+      onRevoked: (_, _) async =>
+          throw const StorageFailure(message: 'unavailable'),
+    );
+    final result = await repository.executeSql(request);
+    expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+    verifyZeroInteractions(queries);
+  });
+
+  test(
+    'should refuse the snapshot when the catalog confirms another agent',
+    () async {
+      await seed();
+      final agents = _ApprovedAgents();
+      final other = _Agent();
+      when(() => other.agentId).thenReturn('other');
+      when(() => other.connectionStatus)
+          .thenReturn(AgentConnectionStatus.online);
+      when(
+        () => agents.probeApprovedAgentLink(userId: 'user', agentId: 'agent'),
+      ).thenAnswer(
+        (_) async => Success(ClientApprovedAgentProbeOutcome.linked(other)),
+      );
+      repository = ScheduledQuerySnapshots(
+        queries,
+        store,
+        CatalogCacheRefreshPresence(agents),
+        () => true,
       );
       final result = await repository.executeSql(scheduledOnly);
-      expect(result.exceptionOrNull(), isA<NetworkFailure>());
-      verify(() => presence.reconcile('user', 'agent')).called(1);
-      verify(() => queries.executeSql(scheduledOnly)).called(1);
+      expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+      verifyZeroInteractions(queries);
     },
   );
 

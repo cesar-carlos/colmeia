@@ -52,6 +52,8 @@ void _registerAgentQueriesRepositoryChain(GetIt getIt) {
               getIt<CacheRefreshScheduleRepository>(),
               getIt<CacheRefreshPresence>(),
               () => getIt<PwaPlatform>().online,
+              onRevoked: (user, agent) => getIt<CacheRefreshCoordinator>()
+                  .revokeAgentAccess(user, agent),
             )
           : getIt<AgentQueriesRepositoryChain>().repository,
     );

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
@@ -9,6 +10,10 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
+import 'package:result_dart/result_dart.dart';
+
+typedef _QueryKey = (String? user, String agent, String fingerprint);
+typedef _Pending<T extends Object> = Map<_QueryKey, Completer<AppResult<T>>>;
 
 /// Deduplicates identical requests that are in-flight simultaneously.
 ///
@@ -25,10 +30,8 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
 
   final AgentQueriesRepository _delegate;
 
-  final Map<String, Future<AppResult<AgentSqlExecutionResult>>> _inflight =
-      <String, Future<AppResult<AgentSqlExecutionResult>>>{};
-  final Map<String, Future<AppResult<AgentSqlBatchExecutionResult>>>
-  _batchInflight = <String, Future<AppResult<AgentSqlBatchExecutionResult>>>{};
+  final _Pending<AgentSqlExecutionResult> _inflight = {};
+  final _Pending<AgentSqlBatchExecutionResult> _batchInflight = {};
 
   int _coalescedCount = 0;
 
@@ -40,7 +43,11 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
     AgentSqlExecuteRequest request, {
     AgentQueriesCancelScope? cancelScope,
   }) async {
-    final key = _buildSqlKey(request, cancelScope);
+    final key = (
+      request.trimmedRequestingUserId,
+      request.trimmedAgentId,
+      _buildSqlKey(request, cancelScope),
+    );
 
     final existing = _inflight[key];
     if (existing != null) {
@@ -54,14 +61,11 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
           if (cancelScope != null) 'traceId': cancelScope.traceId,
         },
       );
-      return existing;
+      return existing.future;
     }
 
     final future = _delegate.executeSql(request, cancelScope: cancelScope);
-    _inflight[key] = future;
-    unawaited(_removeInflightWhenComplete(key, future));
-
-    return future;
+    return _share(_inflight, key, future);
   }
 
   @override
@@ -69,7 +73,11 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
     AgentSqlExecuteBatchRequest request, {
     AgentQueriesCancelScope? cancelScope,
   }) async {
-    final key = _buildBatchKey(request, cancelScope);
+    final key = (
+      request.trimmedRequestingUserId,
+      request.trimmedAgentId,
+      _buildBatchKey(request, cancelScope),
+    );
 
     final existing = _batchInflight[key];
     if (existing != null) {
@@ -83,14 +91,11 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
           if (cancelScope != null) 'traceId': cancelScope.traceId,
         },
       );
-      return existing;
+      return existing.future;
     }
 
     final future = _delegate.executeSqlBatch(request, cancelScope: cancelScope);
-    _batchInflight[key] = future;
-    unawaited(_removeBatchInflightWhenComplete(key, future));
-
-    return future;
+    return _share(_batchInflight, key, future);
   }
 
   static String _buildSqlKey(
@@ -123,37 +128,42 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
         : '$traceId|progress:${identityHashCode(observer)}|$base';
   }
 
-  Future<void> _removeInflightWhenComplete(
-    String key,
-    Future<AppResult<AgentSqlExecutionResult>> future,
-  ) async {
-    try {
-      await future;
-    } on Object {
-      // The delegate contract returns failures as AppResult. If an unexpected
-      // exception escapes, cleanup must still happen and the original future
-      // must keep surfacing that exception to its caller.
-    } finally {
-      final current = _inflight[key];
-      if (identical(current, future)) {
-        _inflight.remove(key)?.ignore();
-      }
-    }
+  Future<AppResult<T>> _share<T extends Object>(
+    _Pending<T> pending,
+    _QueryKey key,
+    Future<AppResult<T>> future,
+  ) {
+    final shared = pending[key] = Completer<AppResult<T>>();
+    unawaited(
+      future.then<void>(
+        (value) {
+          if (shared.isCompleted) return;
+          pending.remove(key);
+          shared.complete(value);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (shared.isCompleted) return;
+          pending.remove(key);
+          shared.completeError(error, stack);
+        },
+      ),
+    );
+    return shared.future;
   }
 
-  Future<void> _removeBatchInflightWhenComplete(
-    String key,
-    Future<AppResult<AgentSqlBatchExecutionResult>> future,
-  ) async {
-    try {
-      await future;
-    } on Object {
-      // Keep cleanup symmetric with single-query coalescing.
-    } finally {
-      final current = _batchInflight[key];
-      if (identical(current, future)) {
-        _batchInflight.remove(key)?.ignore();
-      }
+  /// Detach old work immediately. A late reply cannot complete a new request.
+  void invalidateAgent(String user, String agent) {
+    void reject<T extends Object>(_Pending<T> pending) {
+      pending.removeWhere((key, shared) {
+        if (key.$1 != user || key.$2 != agent) return false;
+        shared.complete(
+          const Failure(AuthorizationFailure(message: 'agent_access_revoked')),
+        );
+        return true;
+      });
     }
+
+    reject(_inflight);
+    reject(_batchInflight);
   }
 }
