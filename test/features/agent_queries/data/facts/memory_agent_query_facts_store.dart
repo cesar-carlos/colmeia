@@ -5,7 +5,8 @@ import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
 
 /// In-memory [AppCacheStore] for facts-store unit tests.
-final class MemoryAppCacheStore implements AppCacheStore {
+final class MemoryAppCacheStore implements CheckedAppCacheStore {
+  String? failedWriteKey;
   final reads = <String>[];
   final writes = <String>[];
   final Map<String, String> _entries = <String, String>{};
@@ -20,7 +21,20 @@ final class MemoryAppCacheStore implements AppCacheStore {
   }
 
   @override
+  Future<String?> getStringOrThrow(String key) => getString(key);
+
+  @override
+  Future<void> putStringOrThrow({
+    required String key,
+    required String value,
+  }) async {
+    if (key == failedWriteKey) throw StateError('storage unavailable');
+    await putString(key: key, value: value);
+  }
+
+  @override
   Future<void> putString({required String key, required String value}) async {
+    if (key == failedWriteKey) return;
     writes.add(key);
     _entries[key] = value;
   }

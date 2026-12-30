@@ -26,6 +26,9 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   // Fold successful reads into the next index write. A hit must not incur
   // storage I/O for retention or invalidate a payload prefetched by the caller.
   final _recentReads = <String, Set<String>>{};
+  // A failed replacement must not expose the previous value if cleanup
+  // also fails. A confirmed delete or write makes the key readable again.
+  final _unconfirmed = <String>{};
   Future<void> _mutationTail = Future<void>.value();
 
   _Invalidation _current = _Invalidation();
@@ -106,7 +109,9 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     String storageKey,
     int? expectedSchemaVersion,
   ) async {
-    final raw = await _cacheStore.getString(storageKey);
+    final raw = _unconfirmed.contains(storageKey)
+        ? null
+        : await _cacheStore.getString(storageKey);
     if (raw == null || raw.isEmpty) {
       AgentQueryFactsStoreMetrics.instance.misses++;
       return null;
@@ -210,44 +215,89 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
       _invalidate(replaced.contains, throughOrder: guard?.order);
     }
     return _mutate(() async {
-      final writtenByUser = <String, List<String>>{};
+      final writtenByUser = <String, Set<String>>{};
       final removedByUser = <String, Set<String>>{};
-      try {
-        for (final key in removals) {
+      (Object, StackTrace)? firstFailure;
+
+      Future<void> discard(String key) async {
+        final userId = _userIdFromStorageKey(key);
+        if (userId != null) {
+          writtenByUser[userId]?.remove(key);
+          (removedByUser[userId] ??= <String>{}).add(key);
+        }
+        _unconfirmed.add(key);
+        try {
           await _cacheStore.removeString(key);
-          final userId = _userIdFromStorageKey(key);
-          if (userId != null) {
-            (removedByUser[userId] ??= <String>{}).add(key);
+          final cache = _cacheStore;
+          final remaining = cache is CheckedAppCacheStore
+              ? await cache.getStringOrThrow(key)
+              : await cache.getString(key);
+          if (remaining != null) {
+            throw StateError('Fact removal was not confirmed');
           }
-        }
-        for (final write in pending) {
-          final envelope = AgentQueryFactsEnvelope(
-            schemaVersion: write.schemaVersion,
-            payloadBase64: AgentQueryFactsEnvelope.encodePayloadBase64(
-              write.payload,
-            ),
-          );
-          await _cacheStore.putString(
-            key: write.storageKey,
-            value: jsonEncode(envelope.toJson()),
-          );
-          AgentQueryFactsStoreMetrics.instance.writes++;
-          final userId = _userIdFromStorageKey(write.storageKey);
-          if (userId != null) {
-            (writtenByUser[userId] ??= <String>[]).add(write.storageKey);
-          }
-        }
-      } finally {
-        // Even a failed batch must account for successfully stored payloads.
-        for (final userId in {...writtenByUser.keys, ...removedByUser.keys}) {
-          await _recordWritesAndEvict(
-            userId,
-            writtenByUser[userId] ?? const [],
-            removedByUser[userId] ?? const {},
+          _unconfirmed.remove(key);
+        } on Object catch (error, stack) {
+          firstFailure ??= (error, stack);
+          AppLogger.warning(
+            'Unable to clear obsolete query fact',
+            context: {'storageKeyHash': key.hashCode},
+            error: error,
+            stackTrace: stack,
           );
         }
       }
+
+      for (final key in removals) {
+        await discard(key);
+      }
+      for (final write in pending) {
+        final key = write.storageKey;
+        try {
+          await _writeFact(write);
+        } on Object catch (error, stack) {
+          firstFailure ??= (error, stack);
+          await discard(key);
+          continue;
+        }
+        _unconfirmed.remove(key);
+        AgentQueryFactsStoreMetrics.instance.writes++;
+        final userId = _userIdFromStorageKey(key);
+        if (userId != null) {
+          (writtenByUser[userId] ??= <String>{})
+            ..remove(key)
+            ..add(key);
+        }
+      }
+      // Keep successful siblings in the index even when the batch failed.
+      for (final userId in {...writtenByUser.keys, ...removedByUser.keys}) {
+        await _recordWritesAndEvict(
+          userId,
+          writtenByUser[userId] ?? const {},
+          removedByUser[userId] ?? const {},
+        );
+      }
+      if (firstFailure case (final error, final stack)) {
+        Error.throwWithStackTrace(error, stack);
+      }
     });
+  }
+
+  Future<void> _writeFact(AgentQueryFactWrite write) async {
+    final key = write.storageKey;
+    final envelope = AgentQueryFactsEnvelope(
+      schemaVersion: write.schemaVersion,
+      payloadBase64: AgentQueryFactsEnvelope.encodePayloadBase64(write.payload),
+    );
+    final value = jsonEncode(envelope.toJson());
+    final cache = _cacheStore;
+    if (cache is CheckedAppCacheStore) {
+      await cache.putStringOrThrow(key: key, value: value);
+    } else {
+      await cache.putString(key: key, value: value);
+      if (await cache.getString(key) != value) {
+        throw StateError('Fact write was not confirmed');
+      }
+    }
   }
 
   @override
@@ -305,7 +355,7 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
 
   Future<void> _recordWritesAndEvict(
     String userId,
-    List<String> writes,
+    Set<String> writes,
     Set<String> removals,
   ) async {
     final orderedKeys = <String>{...await _readLruIndex(userId)};

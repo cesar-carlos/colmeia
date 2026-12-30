@@ -7,9 +7,11 @@ import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_batch_item_rows_mapper.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_read_only_batch_options.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_result_completeness.dart';
+import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_persistence.dart';
 import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_prefetch.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_sql_repository_execution.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/agent_query_facts_bucket_batch_support.dart';
+import 'package:colmeia/features/agent_queries/domain/agent_sql_rpc_failure_ui_key.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_bucket_plan.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_cache_control.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_cache_strategy.dart';
@@ -217,7 +219,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     }
 
     if (writes.isNotEmpty || removals.isNotEmpty) {
-      await _factsStore.writePayloads(
+      await _factsStore.tryWritePayloads(
         writes,
         removeKeys: removals,
         guard: guard,
@@ -354,9 +356,33 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     if (run.isNotEmpty) yield run;
   }
 
-  List<Row>? _tryDecodePayload(List<int> bytes, {required String storageKey}) {
+  bool _matchesBucket(List<Row> rows, String bucketId) {
+    final keyOf = _strategy.rangeBucketId;
+    return keyOf == null || rows.every((row) => keyOf(row) == bucketId);
+  }
+
+  AppResult<List<Row>> _unexpectedPeriod() => Failure(
+    UnknownFailure(
+      message: 'Agent returned rows outside the requested period',
+      context: <String, Object?>{
+        'operation': _bucketBatchSupport.operation,
+        AgentSqlRpcFailureUiKey.field:
+            AgentSqlRpcFailureUiKey.unexpectedAgentResponse,
+      },
+    ),
+  );
+
+  List<Row>? _tryDecodePayload(
+    List<int> bytes, {
+    required String storageKey,
+    required String bucketId,
+  }) {
     try {
-      return _strategy.decodePayload(bytes);
+      final rows = _strategy.decodePayload(bytes);
+      if (!_matchesBucket(rows, bucketId)) {
+        throw const FormatException('Fact rows belong to a different period');
+      }
+      return rows;
     } on Object catch (error, stackTrace) {
       AppLogger.warning(
         'Agent query facts row decode failed; treating as miss',
@@ -421,6 +447,16 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       rows: rows,
       bucketIds: needNetworkBucketIds,
     );
+    // Grouping skips unrequested dates. A dropped row must not turn into an
+    // empty refresh that deletes a valid fact for the requested period.
+    final groupedCount = grouped.values.fold<int>(
+      0,
+      (n, bucket) => n + bucket.length,
+    );
+    if (groupedCount != rows.length) {
+      final failure = _unexpectedPeriod();
+      return {for (final id in needNetworkBucketIds) id: failure};
+    }
     return {
       for (final entry in grouped.entries)
         entry.key: Success<List<Row>, AppFailure>(entry.value),
@@ -637,7 +673,9 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
           continue;
         }
 
-        results[bucketId] = Success<List<Row>, AppFailure>(mapped.rows);
+        results[bucketId] = _matchesBucket(mapped.rows, bucketId)
+            ? Success<List<Row>, AppFailure>(mapped.rows)
+            : _unexpectedPeriod();
       }
     }
 
@@ -676,6 +714,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       final decoded = _tryDecodePayload(
         prefetchedPayload,
         storageKey: storageKey,
+        bucketId: bucketId,
       );
       if (decoded != null) {
         return Success<List<Row>, AppFailure>(decoded);
@@ -709,6 +748,11 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
             );
     }
     final rows = result.getOrNull();
+    if (prefetchedNetworkResult == null &&
+        rows != null &&
+        !_matchesBucket(rows, bucketId)) {
+      return _unexpectedPeriod();
+    }
     if (isClosed &&
         rows != null &&
         ConsolidationCatalog.mayPersist(

@@ -5,6 +5,7 @@ import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_enve
 import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_fact_kind.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_key_prefix.dart';
+import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store_metrics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'memory_agent_query_facts_store.dart';
@@ -184,6 +185,65 @@ void main() {
         expect(await store.readPayload(storageKey: stale), isNull);
       },
     );
+
+    test('a failed refresh removes only the stale fact and counts confirmed writes', () async {
+      final memory = MemoryAppCacheStore();
+      final store = HiveAgentQueryFactsStore(memory);
+      final prefix = AgentQueryFactsKeyPrefix.forUser('user');
+      final keys = [for (var i = 1; i <= 3; i++) '${prefix}a:dailySales:$i'];
+      Future<void> write(int value) => store.writePayloads([
+        for (final key in keys)
+          (storageKey: key, payload: [value], schemaVersion: 1),
+      ], refresh: true);
+      await write(1);
+      final before = AgentQueryFactsStoreMetrics.instance.writes;
+      memory.failedWriteKey = keys[1];
+      await expectLater(write(2), throwsStateError);
+
+      expect(AgentQueryFactsStoreMetrics.instance.writes - before, 2);
+      expect(jsonDecode((await memory.getString('${prefix}__lru_v1'))!), [
+        keys.first,
+        keys.last,
+      ]);
+      expect(await store.readPayloadsForKeys(storageKeys: keys), {
+        keys.first: [2],
+        keys.last: [2],
+      });
+      expect(
+        await HiveAgentQueryFactsStore(memory).readPayload(storageKey: keys[1]),
+        isNull,
+      );
+      memory.failedWriteKey = null;
+      await write(3);
+      expect(await store.readPayload(storageKey: keys[1]), [3]);
+    });
+
+    for (final dropRemoval in [false, true]) {
+      test(
+        'detects silently discarded refreshes without checked storage (remove lost: $dropRemoval)',
+        () async {
+          final memory = _TrackedCacheStore();
+          final store = HiveAgentQueryFactsStore(memory);
+          final key =
+              '${AgentQueryFactsKeyPrefix.forUser('user')}a:dailySales:1';
+          Future<void> refresh(int value) => store.writePayloads([
+            (storageKey: key, payload: [value], schemaVersion: 1),
+          ], refresh: true);
+          await refresh(1);
+          memory
+            ..discardKey = key
+            ..dropRemoval = dropRemoval;
+          final before = AgentQueryFactsStoreMetrics.instance.writes;
+          await expectLater(refresh(2), throwsStateError);
+          expect(AgentQueryFactsStoreMetrics.instance.writes, before);
+          expect(await store.readPayload(storageKey: key), isNull);
+          expect(await store.readPayloadsForKeys(storageKeys: [key]), isEmpty);
+          memory.discardKey = null;
+          await refresh(3);
+          expect(await store.readPayload(storageKey: key), [3]);
+        },
+      );
+    }
 
     test('should index completed writes if a later payload fails and allow queued invalidation', () async {
       final memory = _TrackedCacheStore()..failAtWrite = 2;
@@ -680,6 +740,8 @@ class _TrackedCacheStore implements AppCacheStore {
   int reads = 0;
   int writes = 0;
   int? failAtWrite;
+  String? discardKey;
+  bool dropRemoval = false;
   void Function(String)? afterRead;
   @override
   Future<String?> getString(String key) async {
@@ -692,6 +754,7 @@ class _TrackedCacheStore implements AppCacheStore {
   @override
   Future<void> putString({required String key, required String value}) async {
     writes++;
+    if (key == discardKey) return;
     if (writes == failAtWrite) {
       throw StateError('storage unavailable');
     }
@@ -699,7 +762,11 @@ class _TrackedCacheStore implements AppCacheStore {
   }
 
   @override
-  Future<void> removeString(String key) => _delegate.removeString(key);
+  Future<void> removeString(String key) async {
+    if (dropRemoval && key == discardKey) return;
+    await _delegate.removeString(key);
+  }
+
   @override
   Future<void> removeKeysWithPrefix(String prefix) =>
       _delegate.removeKeysWithPrefix(prefix);

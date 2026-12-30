@@ -134,6 +134,41 @@ void main() {
     expect(memory.writes, hasLength(2));
   });
 
+  test(
+    'reports a failed replacement so overview can retry the agent',
+    () async {
+      final day = DateTime(2026, 4, 7);
+      Future<bool> refresh(int sales) => persister.persistRows(
+        userId: 'user-1',
+        agentId: 'agent-1',
+        daily: (
+          filter: ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: day,
+            dataVendaFim: day,
+          ),
+          rows: [
+            ResumoTotalDiarioVendasRow(
+              codEmpresa: 1,
+              codFilial: 1,
+              dataVenda: day,
+              qtdVendas: sales,
+              valorTotalDiarioVenda: 50,
+            ),
+          ],
+        ),
+        cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+      );
+      expect(await refresh(1), isTrue);
+      final key = memory.writes.first;
+      memory.failedWriteKey = key;
+      expect(await refresh(2), isFalse);
+      expect(await memory.getString(key), isNull);
+      memory.failedWriteKey = null;
+      expect(await refresh(3), isTrue);
+      expect(await memory.getString(key), isNotNull);
+    },
+  );
+
   test('should replace closed daily facts on forceRefresh', () async {
     await persister.persistRows(
       userId: 'user-1',

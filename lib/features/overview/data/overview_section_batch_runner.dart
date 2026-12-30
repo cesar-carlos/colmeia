@@ -148,7 +148,7 @@ final class OverviewSectionBatchRunner {
     }
     // Cached repositories already persist their own misses. Only the SQL
     // sections need to be written here, including on a mixed load.
-    await persister.persistRows(
+    final persisted = await persister.persistRows(
       userId: userId,
       agentId: target.agentId,
       daily: indexes.daily == null || result.dailyFailure != null
@@ -159,7 +159,8 @@ final class OverviewSectionBatchRunner {
           : (filter: mensalFilter, rows: result.monthlyRows),
       cachePolicy: cachePolicy,
     );
-    if (result.dailyRows.isNotEmpty || result.monthlyRows.isNotEmpty) {
+    if (persisted &&
+        (result.dailyRows.isNotEmpty || result.monthlyRows.isNotEmpty)) {
       factsPersistedAgentIds?.add(target.agentId);
     }
   }

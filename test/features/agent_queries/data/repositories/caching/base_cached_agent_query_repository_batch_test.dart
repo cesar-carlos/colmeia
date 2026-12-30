@@ -485,6 +485,47 @@ void main() {
       });
     });
 
+    test(
+      'rejects a mixed batch item even when only the year differs',
+      () async {
+        final filter = ResumoParcelasMensalFilter(
+          dataVendaInicio: DateTime(2026, 5),
+          dataVendaFim: DateTime(2026, 5, 31),
+        );
+        when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
+          (_) async => Success(
+            AgentSqlBatchExecutionResult(
+              totalCommands: 1,
+              successfulCommands: 1,
+              failedCommands: 0,
+              items: [
+                AgentSqlBatchExecutionItem(
+                  index: 0,
+                  ok: true,
+                  rowCount: 2,
+                  rows: [row(2026, 5), row(2025, 5)],
+                ),
+              ],
+            ),
+          ),
+        );
+        final result = await monthly.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: filter,
+        );
+
+        expect(result.exceptionOrNull(), isA<UnknownFailure>());
+        final key = monthly.strategy.storageKey(
+          userId: 'u1',
+          agentId: 'a1',
+          bucketId: '2026-05',
+          rangeFilter: filter,
+        );
+        expect(await monthly.factsStore.readPayload(storageKey: key), isNull);
+      },
+    );
+
     test('twelve closed months across years use one bounded SQL command and warm all keys', () async {
       final filter = ResumoParcelasMensalFilter(
         dataVendaInicio: DateTime(2025, 6),
@@ -896,6 +937,54 @@ void main() {
       },
     );
   }
+
+  test(
+    'rejects a batch day from another command and retries the miss',
+    () async {
+      final filter = ResumoTotalDiarioVendasFilter(
+        dataVendaInicio: DateTime(2026, 6, 2),
+        dataVendaFim: DateTime(2026, 6, 2),
+      );
+      var day = '2026-06-01';
+      when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
+        (_) async => Success(
+          AgentSqlBatchExecutionResult(
+            totalCommands: 1,
+            successfulCommands: 1,
+            failedCommands: 0,
+            items: [
+              AgentSqlBatchExecutionItem(
+                index: 0,
+                ok: true,
+                rowCount: 1,
+                rows: [
+                  {
+                    'CodEmpresa': 1,
+                    'CodFilial': 1,
+                    'DataVenda': day,
+                    'QtdVendas': 7,
+                    'ValorTotalDiarioVenda': 7.0,
+                  },
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+      Future<AppResult<List<ResumoTotalDiarioVendasRow>>> load() =>
+          cachingRepo.load(userId: 'u1', agentId: 'a1', filter: filter);
+
+      expect((await load()).exceptionOrNull(), isA<UnknownFailure>());
+      day = '2026-06-02';
+      for (var i = 0; i < 2; i++) {
+        expect(
+          (await load()).getOrThrow().single.dataVenda,
+          DateTime(2026, 6, 2),
+        );
+      }
+      verify(() => agentQueries.executeSqlBatch(any())).called(2);
+    },
+  );
 
   test('an incomplete batch item cannot become a closed daily fact', () async {
     when(() => agentQueries.executeSqlBatch(any())).thenAnswer(

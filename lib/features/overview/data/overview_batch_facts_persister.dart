@@ -1,5 +1,6 @@
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_parcelas_mensal_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_total_diario_vendas_cache_strategy.dart';
+import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_persistence.dart';
 import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_prefetch.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store.dart';
@@ -27,7 +28,7 @@ final class OverviewBatchFactsPersister {
 
   AgentQueryFactsPrefetch beginLoad() => AgentQueryFactsPrefetch(_factsStore);
 
-  Future<void> persistRows({
+  Future<bool> persistRows({
     required String userId,
     required String agentId,
     ({
@@ -39,7 +40,7 @@ final class OverviewBatchFactsPersister {
     monthly,
     AgentQueryLoadPolicy cachePolicy = AgentQueryLoadPolicy.defaultLoad,
   }) async {
-    if (cachePolicy == AgentQueryLoadPolicy.networkOnly) return;
+    if (cachePolicy == AgentQueryLoadPolicy.networkOnly) return false;
     final refresh = cachePolicy == AgentQueryLoadPolicy.forceRefresh;
     final removals = <String>{};
     final clock = _clock();
@@ -92,8 +93,8 @@ final class OverviewBatchFactsPersister {
     if (monthly != null) {
       collect(_monthlyStrategy, monthly.filter, monthly.rows);
     }
-    if (writes.isEmpty && removals.isEmpty) return;
-    await _factsStore.writePayloads(
+    if (writes.isEmpty && removals.isEmpty) return true;
+    return _factsStore.tryWritePayloads(
       writes,
       removeKeys: removals,
       guard: AgentQueryFactsPrefetch.guardFor(_factsStore),

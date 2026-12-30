@@ -433,6 +433,106 @@ void main() {
       expect(fakeDelegate.loadCount, greaterThan(0));
     });
 
+    ResumoTotalDiarioVendasRow dailyRow(int day) => ResumoTotalDiarioVendasRow(
+      codEmpresa: 1,
+      codFilial: 1,
+      dataVenda: DateTime(2026, 6, day),
+      qtdVendas: day,
+      valorTotalDiarioVenda: 10,
+    );
+
+    test('returns fresh SQL data even if writing the refresh fails and retries on the next read', () async {
+      final memory = MemoryAppCacheStore();
+      final repo = CachingResumoTotalDiarioVendasRepositoryImpl(
+        delegate: fakeDelegate,
+        factsStore: HiveAgentQueryFactsStore(memory),
+        clock: () => clock,
+      );
+      final filter = ResumoTotalDiarioVendasFilter(
+        dataVendaInicio: DateTime(2026, 6),
+        dataVendaFim: DateTime(2026, 6),
+      );
+      Future<int> load(AgentQueryLoadPolicy policy) async {
+        final result = await repo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: filter,
+          cachePolicy: policy,
+        );
+        return result.getOrThrow().length;
+      }
+
+      fakeDelegate.rows = [dailyRow(1)];
+      expect(await load(AgentQueryLoadPolicy.defaultLoad), 1);
+      memory.failedWriteKey = memory.writes.first;
+      fakeDelegate.rows = [dailyRow(1), dailyRow(1)];
+      expect(await load(AgentQueryLoadPolicy.forceRefresh), 2);
+      memory.failedWriteKey = null;
+      expect(await load(AgentQueryLoadPolicy.defaultLoad), 2);
+      expect(await load(AgentQueryLoadPolicy.defaultLoad), 2);
+      expect(fakeDelegate.loadCount, 3);
+    });
+
+    test('replaces a well-formed cached fact for the wrong day', () async {
+      final filter = ResumoTotalDiarioVendasFilter(
+        dataVendaInicio: DateTime(2026, 6),
+        dataVendaFim: DateTime(2026, 6),
+      );
+      await cachingRepo.factsStore.writePayload(
+        storageKey: strategy.storageKey(
+          userId: 'u1',
+          agentId: 'a1',
+          bucketId: '2026-06-01',
+          rangeFilter: filter,
+        ),
+        payload: strategy.encodePayload([dailyRow(2)]),
+        schemaVersion: strategy.schemaVersion,
+      );
+      fakeDelegate.rows = [dailyRow(1)];
+      for (var i = 0; i < 2; i++) {
+        final result = await cachingRepo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: filter,
+        );
+        expect(result.getOrThrow().single.dataVenda, DateTime(2026, 6));
+      }
+      expect(fakeDelegate.loadCount, 1);
+    });
+
+    for (final lastDay in [1, 2]) {
+      test(
+        'rejects rows outside a $lastDay-day SQL range without replacing valid facts',
+        () async {
+          final filter = ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: DateTime(2026, 6),
+            dataVendaFim: DateTime(2026, 6, lastDay),
+          );
+          fakeDelegate.rows = [for (var i = 1; i <= lastDay; i++) dailyRow(i)];
+          Future<AppResult<List<ResumoTotalDiarioVendasRow>>> load(
+            AgentQueryLoadPolicy policy,
+          ) => cachingRepo.load(
+            userId: 'u1',
+            agentId: 'a1',
+            filter: filter,
+            cachePolicy: policy,
+          );
+          final baseline = (await load(AgentQueryLoadPolicy.defaultLoad))
+              .getOrThrow();
+          fakeDelegate.rows = [dailyRow(3)];
+          final refresh = await load(AgentQueryLoadPolicy.forceRefresh);
+          expect(refresh.exceptionOrNull(), isA<UnknownFailure>());
+          final after = (await load(AgentQueryLoadPolicy.defaultLoad))
+              .getOrThrow();
+          expect(
+            after.map((row) => row.dataVenda),
+            baseline.map((row) => row.dataVenda),
+          );
+          expect(fakeDelegate.loadCount, 2);
+        },
+      );
+    }
+
     for (final invalid in ['{}', '[]', 'null', '[null]']) {
       test(
         'should replace invalid cached facts when the payload is $invalid',

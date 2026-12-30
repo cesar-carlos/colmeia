@@ -75,6 +75,131 @@ void main() {
   });
 
   for (final batch in <bool>[false, true]) {
+    group('ordering of overlapping SQL loads (batch: $batch)', () {
+      const commands = AgentSqlExecuteBatchRequest(
+        agentId: 'agent-1',
+        clientToken: 'token-1',
+        commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT 1')],
+      );
+      late _SequenceAgentQueriesRepository delegate;
+      late CachingAgentQueriesRepository cache;
+
+      setUp(() {
+        delegate = _SequenceAgentQueriesRepository();
+        for (var i = 1; i <= 3; i++) {
+          delegate
+            ..enqueue(_successResult(rowCount: i))
+            ..enqueueBatch(_successBatchResult(value: i));
+        }
+        cache = CachingAgentQueriesRepository(
+          delegate: CoalescingAgentQueriesRepository(delegate: delegate),
+        );
+      });
+
+      Future<int> load({
+        bool refresh = false,
+        AgentQueriesCancelScope? scope,
+      }) async {
+        if (batch) {
+          final result = await cache.executeSqlBatch(
+            commands.copyWith(skipTransportCache: refresh),
+            cancelScope: scope,
+          );
+          return result.getOrThrow().items.single.rows.single['n'] as int;
+        }
+        final result = await cache.executeSql(
+          baseRequest.copyWith(skipTransportCache: refresh),
+          cancelScope: scope,
+        );
+        return result.getOrThrow().rowCount;
+      }
+
+      test('an older response cannot overwrite a newer one', () async {
+        final barrier = Completer<void>();
+        delegate.barrier = barrier.future;
+        final old = load(scope: AgentQueriesCancelScope());
+        delegate.barrier = null;
+        expect(await load(scope: AgentQueriesCancelScope()), 2);
+        barrier.complete();
+        expect(await old, 1);
+        expect(await load(), 2);
+        expect(cache.cacheSize, 1);
+      });
+
+      test(
+        'a bypass invalidates an earlier hit without caching the bypass',
+        () async {
+          expect(await load(), 1);
+          expect(await load(refresh: true), 2);
+          expect(cache.cacheSize, 0);
+          expect(await load(), 3);
+          expect(await load(), 3);
+        },
+      );
+
+      test(
+        'a bypass fences earlier misses even with no cached entry',
+        () async {
+          final barrier = Completer<void>();
+          delegate.barrier = barrier.future;
+          final old = load(scope: AgentQueriesCancelScope());
+          delegate.barrier = null;
+          expect(await load(refresh: true), 2);
+          barrier.complete();
+          expect(await old, 1);
+          expect(cache.cacheSize, 0);
+          expect(await load(), 3);
+        },
+      );
+
+      test('a cancelled retry does not undo a successful bypass', () async {
+        expect(await load(), 1);
+        final barrier = Completer<void>();
+        delegate.barrier = barrier.future;
+        final refresh = load(refresh: true);
+        final scope = AgentQueriesCancelScope();
+        final retry = expectLater(
+          load(refresh: true, scope: scope),
+          throwsA(isA<OperationCancelledFailure>()),
+        );
+        scope.cancelAll();
+        barrier.complete();
+        expect(await refresh, 2);
+        await retry;
+        expect(cache.cacheSize, 0);
+      });
+
+      test('a late bypass cannot evict a newer successful read', () async {
+        final barrier = Completer<void>();
+        delegate.barrier = barrier.future;
+        final refresh = load(refresh: true);
+        delegate.barrier = null;
+        final ordinary = load();
+        barrier.complete();
+        expect(await ordinary, 2);
+        expect(await refresh, 1);
+        expect(await load(), 2);
+      });
+
+      test(
+        'a bypass and the next read do not rejoin a pending ordinary load',
+        () async {
+          final barrier = Completer<void>();
+          delegate.barrier = barrier.future;
+          final old = load();
+          delegate.barrier = null;
+          final refresh = load(refresh: true);
+          expect(batch ? delegate.batchCallCount : delegate.callCount, 2);
+          expect(await refresh, 2);
+          final after = load();
+          barrier.complete();
+          expect(await old, 1);
+          expect(await after, 3);
+          expect(await load(), 3);
+        },
+      );
+    });
+
     test(
       'should detach all waiting callers on revocation (batch: $batch)',
       () async {
@@ -684,12 +809,13 @@ final class _SequenceAgentQueriesRepository implements AgentQueriesRepository {
     AgentQueriesCancelScope? cancelScope,
   }) async {
     callCount++;
+    final result = _results.removeAt(0);
     final pending = barrier;
     if (pending != null) await pending;
     if (delay > Duration.zero) {
       await Future<void>.delayed(delay);
     }
-    return _results.removeAt(0);
+    return result;
   }
 
   @override
@@ -698,24 +824,25 @@ final class _SequenceAgentQueriesRepository implements AgentQueriesRepository {
     AgentQueriesCancelScope? cancelScope,
   }) async {
     batchCallCount++;
+    final result = _batchResults.removeAt(0);
     final pending = barrier;
     if (pending != null) await pending;
     if (delay > Duration.zero) {
       await Future<void>.delayed(delay);
     }
-    return _batchResults.removeAt(0);
+    return result;
   }
 }
 
-AppResult<AgentSqlBatchExecutionResult> _successBatchResult() {
-  return const Success<AgentSqlBatchExecutionResult, AppFailure>(
+AppResult<AgentSqlBatchExecutionResult> _successBatchResult({int value = 1}) {
+  return Success<AgentSqlBatchExecutionResult, AppFailure>(
     AgentSqlBatchExecutionResult(
       items: <AgentSqlBatchExecutionItem>[
         AgentSqlBatchExecutionItem(
           index: 0,
           ok: true,
           rows: <Map<String, dynamic>>[
-            <String, dynamic>{'n': 1},
+            <String, dynamic>{'n': value},
           ],
           rowCount: 1,
         ),

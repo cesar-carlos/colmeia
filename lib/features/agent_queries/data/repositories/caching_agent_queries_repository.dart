@@ -54,8 +54,10 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
   final _entries = <(Type, String), _CacheEntry<Object>>{};
   final _recency = LinkedList<_CacheEntry<Object>>();
   final _pending = <Object, (String?, String)>{};
+  // Only the newest miss can publish a result. Dropping its ticket does
+  // not restore an older writer, even after TTL expiry or LRU eviction.
+  final _latest = <(Type, String), Object>{};
 
-  int _generation = 0;
   int _cacheHits = 0;
   int _cacheMisses = 0;
   int _batchCacheHits = 0;
@@ -84,10 +86,10 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
-    final key = request.skipTransportCache || _maxCacheSize <= 0
+    final key = _maxCacheSize <= 0
         ? null
         : AgentQueriesRequestKey.build(request);
-    if (key != null) {
+    if (key != null && !request.skipTransportCache) {
       final now = _clock();
       final entry = _lookup<AgentSqlExecutionResult>(
         key,
@@ -116,6 +118,7 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     _cacheMisses++;
     return _load(
       key: key,
+      bypass: request.skipTransportCache,
       scope: (request.trimmedRequestingUserId, request.trimmedAgentId),
       cancelScope: cancelScope,
       execute: () => _delegate.executeSql(request, cancelScope: cancelScope),
@@ -132,10 +135,10 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
-    final key = request.skipTransportCache || _maxCacheSize <= 0
+    final key = _maxCacheSize <= 0
         ? null
         : AgentQueriesRequestKey.buildBatch(request);
-    if (key != null) {
+    if (key != null && !request.skipTransportCache) {
       final now = _clock();
       final entry = _lookup<AgentSqlBatchExecutionResult>(key, now, _cacheTtl);
       if (entry != null) {
@@ -160,6 +163,7 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     _batchCacheMisses++;
     return _load(
       key: key,
+      bypass: request.skipTransportCache,
       scope: (request.trimmedRequestingUserId, request.trimmedAgentId),
       cancelScope: cancelScope,
       execute: () =>
@@ -174,14 +178,23 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
 
   Future<AppResult<T>> _load<T extends Object>({
     required String? key,
+    required bool bypass,
     required (String?, String) scope,
     required AgentQueriesCancelScope? cancelScope,
     required Future<AppResult<T>> Function() execute,
     required bool Function(T) canCache,
   }) async {
-    final generation = _generation;
+    final id = key == null ? null : (T, key);
     final load = Object();
     _pending[load] = scope;
+    final previous = bypass && id != null ? _entries[id] : null;
+    if (id != null) {
+      if (bypass) {
+        _latest.remove(id);
+      } else {
+        _latest[id] = load;
+      }
+    }
     try {
       final result = await execute();
       if (cancelScope?.isCancelled ?? false) {
@@ -193,15 +206,19 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
         );
       }
       final value = result.getOrNull();
-      if (generation == _generation &&
-          key != null &&
-          value != null &&
-          canCache(value)) {
-        _store(key, result, scope);
+      if (id != null && value != null) {
+        // Retire only the entry that preceded this successful refresh.
+        // A concurrent retry may fail or already have populated a newer one.
+        if (previous != null && identical(_entries[id], previous)) {
+          _entries.remove(id)?.unlink();
+        } else if (_latest[id] == load && canCache(value)) {
+          _store(id, result, scope);
+        }
       }
       return result;
     } finally {
       _pending.remove(load);
+      if (id != null && _latest[id] == load) _latest.remove(id);
     }
   }
 
@@ -225,12 +242,10 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
   }
 
   void _store<T extends Object>(
-    String key,
+    (Type, String) id,
     AppResult<T> result,
     (String?, String) scope,
   ) {
-    final id = (T, key);
-    // Concurrent misses for the same request can finish out of order.
     _entries[id]?.unlink();
     final entry = _CacheEntry<T>(id, result, _clock(), scope);
     _entries[id] = entry;
@@ -266,6 +281,7 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
   /// Forget every query variant for this link, including batches and old tokens.
   void invalidateAgent(String user, String agent) {
     _pending.removeWhere((_, scope) => scope == (user, agent));
+    _latest.removeWhere((_, load) => !_pending.containsKey(load));
     _entries.removeWhere((_, entry) {
       if (entry.scope != (user, agent)) return false;
       entry.unlink();
@@ -275,7 +291,7 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
 
   /// Clears all cached entries. Useful for testing or explicit cache busting.
   void clear() {
-    _generation += 1;
+    _latest.clear();
     _entries.clear();
     _recency.clear();
     _cacheHits = 0;
