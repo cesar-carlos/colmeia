@@ -29,7 +29,7 @@ final class AgentQueryFactsPrefetch {
       storageKey: key,
       expectedSchemaVersion: schemaVersion,
     );
-    if (payload == null || payload.isEmpty) return false;
+    if (payload == null || payload.isEmpty || !_guard(key)) return false;
     if (revision != null && revision == _store.readRevision) {
       _payloads[(key, schemaVersion)] = payload;
     }
@@ -70,12 +70,14 @@ final class AgentQueryFactsPrefetch {
       }
     }
     if (missing.isNotEmpty) {
-      result.addAll(
-        await store.readPayloadsForKeys(
-          storageKeys: missing,
-          expectedSchemaVersion: schemaVersion,
-        ),
+      final guard = store.writeGuard;
+      final fetched = await store.readPayloadsForKeys(
+        storageKeys: missing,
+        expectedSchemaVersion: schemaVersion,
       );
+      result
+        ..addAll(fetched)
+        ..removeWhere((key, _) => !guard(key));
     }
     return result;
   }

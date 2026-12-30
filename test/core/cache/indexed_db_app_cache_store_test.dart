@@ -1,3 +1,4 @@
+import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/cache/indexed_db_app_cache_store.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
@@ -159,6 +160,39 @@ void main() {
       addTearDown(cache.close);
       expect(await cache.getString('key'), isNull);
       await cache.putString(key: 'key', value: 'value');
+    },
+  );
+
+  test(
+    'should commit targeted private purges before another connection reads',
+    () async {
+      for (final key in ['u:a:1', 'u:a:2', 'u:b:1', 'user:a:1']) {
+        await first.putStringOrThrow(key: key, value: key);
+      }
+      await first.purgeMatching('u:a:', predicate: (key) => key.endsWith('1'));
+      expect(await second.getStringOrThrow('u:a:1'), isNull);
+      expect(await second.getStringOrThrow('u:a:2'), 'u:a:2');
+      await first.purgeMatching('u:a:');
+      expect(await second.getStringOrThrow('u:a:2'), isNull);
+      expect(await second.getStringOrThrow('u:b:1'), 'u:b:1');
+      await first.purgeKey('u:b:1');
+      expect(await second.getStringOrThrow('u:b:1'), isNull);
+      expect(await second.getStringOrThrow('user:a:1'), 'user:a:1');
+      await first.clearAllOrThrow();
+      expect(await second.getStringOrThrow('user:a:1'), isNull);
+    },
+  );
+
+  test(
+    'should report failed private purges when storage is unavailable',
+    () async {
+      final cache = IndexedDbAppCacheStore.lazy(
+        () => throw StateError('blocked'),
+      );
+      addTearDown(cache.close);
+      await expectLater(cache.purgeKey('u:a'), throwsStateError);
+      await expectLater(cache.purgeMatching('u:'), throwsStateError);
+      await expectLater(cache.clearAllOrThrow(), throwsStateError);
     },
   );
 

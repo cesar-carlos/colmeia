@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:colmeia/core/cache/app_cache_store.dart';
+import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/pwa/domain/offline_package.dart';
 import 'package:colmeia/features/pwa/domain/offline_package_exception.dart';
 import 'package:colmeia/features/pwa/domain/offline_package_repository.dart';
@@ -9,11 +10,18 @@ import 'package:colmeia/features/pwa/domain/offline_package_repository.dart';
 class OfflinePackageStore implements OfflinePackageRepository {
   OfflinePackageStore(this._cache);
   final AppCacheStore _cache;
+  final _blocked = <String>{};
+  final _reads = <Object, String>{};
+
+  String _prefix(String user) => 'pwa/package/${Uri.encodeComponent(user)}/';
   String _key(String user, String agent) =>
-      'pwa/package/${Uri.encodeComponent(user)}/${Uri.encodeComponent(agent)}';
+      '${_prefix(user)}${Uri.encodeComponent(agent)}';
+
   @override
   Future<void> publish(OfflinePackage package) async {
-    final key = _key(package.authorization.userId, package.agentId);
+    final user = package.authorization.userId;
+    final key = _key(user, package.agentId);
+    if (_blocked.contains(_prefix(user))) await clearUser(user);
     final value = jsonEncode(package.toJson());
     await _cache.putString(key: key, value: value);
     // Ordinary caches may treat quota failures as misses. Explicitly selected
@@ -23,13 +31,18 @@ class OfflinePackageStore implements OfflinePackageRepository {
         OfflinePackageIssue.storageUnavailable,
       );
     }
+    _blocked.remove(key);
   }
 
   @override
   Future<OfflinePackage?> read(String user, String agent, DateTime now) async {
-    final value = await _cache.getString(_key(user, agent));
-    if (value == null) return null;
+    final key = _key(user, agent);
+    if (_blocked.contains(key) || _blocked.contains(_prefix(user))) return null;
+    final read = Object();
+    _reads[read] = key;
     try {
+      final value = await _cache.getString(key);
+      if (value == null || !_reads.containsKey(read)) return null;
       final decoded = jsonDecode(value);
       if (decoded is! Map<String, dynamic>) return null;
       final package = OfflinePackage.fromJson(decoded);
@@ -40,13 +53,41 @@ class OfflinePackageStore implements OfflinePackageRepository {
     } on FormatException {
       // Preserve unsupported generations for recovery; never expose them.
       return null;
+    } finally {
+      _reads.remove(read);
     }
   }
 
   @override
-  Future<void> remove(String user, String agent) =>
-      _cache.removeString(_key(user, agent));
+  Future<void> remove(String user, String agent) async {
+    final key = _key(user, agent);
+    _reads.removeWhere((_, pending) => pending == key);
+    _blocked.add(key);
+    await _confirmRemoval(() => _cache.purgeKey(key));
+    _blocked.remove(key);
+  }
+
   @override
-  Future<void> clearUser(String user) =>
-      _cache.removeKeysWithPrefix('pwa/package/${Uri.encodeComponent(user)}/');
+  Future<void> clearUser(String user) async {
+    final prefix = _prefix(user);
+    _reads.removeWhere((_, pending) => pending.startsWith(prefix));
+    _blocked.add(prefix);
+    await _confirmRemoval(() => _cache.purgeMatching(prefix));
+    _blocked.removeWhere((key) => key.startsWith(prefix));
+  }
+
+  Future<void> _confirmRemoval(Future<void> Function() remove) async {
+    try {
+      await remove();
+    } on Object catch (error, stackTrace) {
+      AppLogger.warning(
+        'Offline package removal could not be confirmed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      throw const OfflinePackageException(
+        OfflinePackageIssue.storageUnavailable,
+      );
+    }
+  }
 }

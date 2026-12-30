@@ -261,6 +261,42 @@ void main() {
     }
 
     test(
+      'should cancel a mixed result when its cache hit is revoked during SQL',
+      () async {
+        final filter = ResumoTotalDiarioVendasFilter(
+          dataVendaInicio: DateTime(2026, 6),
+          dataVendaFim: DateTime(2026, 6, 2),
+        );
+        final key = strategy.storageKey(
+          userId: 'u1',
+          agentId: 'a1',
+          bucketId: '2026-06-01',
+          rangeFilter: filter,
+        );
+        await cachingRepo.factsStore.writePayload(
+          storageKey: key,
+          payload: strategy.encodePayload([
+            ResumoTotalDiarioVendasRow(
+              codEmpresa: 1,
+              codFilial: 1,
+              dataVenda: DateTime(2026, 6),
+              qtdVendas: 1,
+              valorTotalDiarioVenda: 10,
+            ),
+          ]),
+          schemaVersion: strategy.schemaVersion,
+        );
+        fakeDelegate.onLoad = () => cachingRepo.factsStore.removeKey(key);
+        final result = await cachingRepo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: filter,
+        );
+        expect(result.exceptionOrNull(), isA<OperationCancelledFailure>());
+      },
+    );
+
+    test(
       'defaultLoad reads closed bucket from store without delegate',
       () async {
         final filter = ResumoTotalDiarioVendasFilter(

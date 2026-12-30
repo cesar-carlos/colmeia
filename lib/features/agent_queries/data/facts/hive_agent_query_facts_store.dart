@@ -30,6 +30,23 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   // A failed replacement must not expose the previous value if cleanup
   // also fails. A confirmed delete or write makes the key readable again.
   final _unconfirmed = <String>{};
+  final _failedPurges = <(String, AgentQueryFactKind?)>{};
+
+  bool _blocked(String key) =>
+      _unconfirmed.contains(key) ||
+      (_failedPurges.isNotEmpty &&
+          _failedPurges.any((scope) => _matchesScope(key, scope)));
+
+  bool _matchesScope(String key, (String, AgentQueryFactKind?) scope) {
+    final (prefix, kind) = scope;
+    return key.startsWith(prefix) &&
+        (kind == null ||
+            AgentQueryFactsKeyPrefix.matchesFactKind(
+              storageKey: key,
+              factKind: kind,
+            ));
+  }
+
   Future<void> _mutationTail = Future<void>.value();
 
   _Invalidation _current = _Invalidation();
@@ -90,7 +107,8 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     int? expectedSchemaVersion,
   }) async {
     final guard = _current;
-    final raw = _unconfirmed.contains(storageKey)
+    if (_pendingMutations != 0) await _mutationTail;
+    final raw = _blocked(storageKey)
         ? null
         : await _cacheStore.getString(storageKey);
     final payload = await _decodePayload(
@@ -98,7 +116,12 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
       raw,
       expectedSchemaVersion,
     );
-    if (payload != null) _recordRead(storageKey, guard);
+    if (payload == null ||
+        !guard.allows(storageKey, null) ||
+        _blocked(storageKey)) {
+      return null;
+    }
+    _recordRead(storageKey, guard);
     return payload;
   }
 
@@ -172,6 +195,7 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
       return const <String, List<int>>{};
     }
     final guard = _current;
+    if (_pendingMutations != 0) await _mutationTail;
     final result = <String, List<int>>{};
     for (var start = 0; start < storageKeys.length; start += _readBatchSize) {
       final end = math.min(start + _readBatchSize, storageKeys.length);
@@ -190,13 +214,15 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
         }
       }
     }
+    // Earlier batches can be revoked while a later one is still loading.
+    result.removeWhere((key, _) => !guard.allows(key, null) || _blocked(key));
     return result;
   }
 
   Future<Map<String, String?>> _readBatch(List<String> keys) async {
     final readable = {
       for (final key in keys)
-        if (!_unconfirmed.contains(key)) key,
+        if (!_blocked(key)) key,
     }.toList(growable: false);
     if (readable.isEmpty) return const {};
     final cache = _cacheStore;
@@ -243,23 +269,30 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
       final removedByUser = <String, Set<String>>{};
       (Object, StackTrace)? firstFailure;
 
+      // A fresh load can recover a previously blocked scope, but must never
+      // make stale siblings visible by simply forgetting a failed purge.
+      for (final scope in _failedPurges.toList()) {
+        if (!pending.any((write) => _matchesScope(write.storageKey, scope))) {
+          continue;
+        }
+        try {
+          await _purgeScope(scope);
+        } on Object catch (error, stack) {
+          firstFailure ??= (error, stack);
+          pending.removeWhere(
+            (write) => _matchesScope(write.storageKey, scope),
+          );
+        }
+      }
+
       Future<void> discard(String key) async {
         final userId = _userIdFromStorageKey(key);
         if (userId != null) {
           writtenByUser[userId]?.remove(key);
           (removedByUser[userId] ??= <String>{}).add(key);
         }
-        _unconfirmed.add(key);
         try {
-          await _cacheStore.removeString(key);
-          final cache = _cacheStore;
-          final remaining = cache is CheckedAppCacheStore
-              ? await cache.getStringOrThrow(key)
-              : await cache.getString(key);
-          if (remaining != null) {
-            throw StateError('Fact removal was not confirmed');
-          }
-          _unconfirmed.remove(key);
+          await _purgeKey(key);
         } on Object catch (error, stack) {
           firstFailure ??= (error, stack);
           AppLogger.warning(
@@ -331,7 +364,7 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   }
 
   Future<void> _removeKey(String storageKey) async {
-    await _cacheStore.removeString(storageKey);
+    await _purgeKey(storageKey);
     final userId = _userIdFromStorageKey(storageKey);
     if (userId == null) {
       return;
@@ -342,39 +375,45 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     );
   }
 
-  @override
-  Future<void> removeMatching(String keyPrefix) {
-    _invalidate((key) => key.startsWith(keyPrefix));
-    return _mutate(() async {
-      await _cacheStore.removeKeysWithPrefix(keyPrefix);
-      final userId = _userIdFromStorageKey(keyPrefix);
-      if (userId != null) {
-        await _removeFromLruIndex(
-          userId: userId,
-          matches: (key) => key.startsWith(keyPrefix),
-        );
-      }
-    });
+  Future<void> _purgeKey(String key) async {
+    _unconfirmed.add(key);
+    await _cacheStore.purgeKey(key);
+    _unconfirmed.remove(key);
   }
+
+  @override
+  Future<void> removeMatching(String keyPrefix) =>
+      _removeScope((keyPrefix, null));
 
   @override
   Future<void> removeMatchingFactKind({
     required String userId,
     required AgentQueryFactKind factKind,
-  }) {
-    final prefix = AgentQueryFactsKeyPrefix.forUser(userId);
-    bool matches(String key) => AgentQueryFactsKeyPrefix.matchesFactKind(
-      storageKey: key,
-      factKind: factKind,
+  }) => _removeScope((AgentQueryFactsKeyPrefix.forUser(userId), factKind));
+
+  Future<void> _removeScope((String, AgentQueryFactKind?) scope) {
+    _invalidate((key) => _matchesScope(key, scope));
+    return _mutate(() => _purgeScope(scope));
+  }
+
+  Future<void> _purgeScope((String, AgentQueryFactKind?) scope) async {
+    final (prefix, kind) = scope;
+    bool matches(String key) => _matchesScope(key, scope);
+    // Even unindexed keys must stay unreadable if the purge fails.
+    _failedPurges.add(scope);
+    await _cacheStore.purgeMatching(
+      prefix,
+      predicate: kind == null ? null : matches,
     );
-    _invalidate((key) => key.startsWith(prefix) && matches(key));
-    return _mutate(() async {
-      await _cacheStore.removeKeysWhere(
-        prefix: prefix,
-        predicate: matches,
-      );
+    _failedPurges.removeWhere(
+      (failed) =>
+          failed.$1.startsWith(prefix) && (kind == null || failed.$2 == kind),
+    );
+    _unconfirmed.removeWhere(matches);
+    final userId = _userIdFromStorageKey(prefix);
+    if (userId != null) {
       await _removeFromLruIndex(userId: userId, matches: matches);
-    });
+    }
   }
 
   Future<void> _recordWritesAndEvict(

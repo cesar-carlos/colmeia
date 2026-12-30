@@ -203,7 +203,7 @@ void main() {
       test('should ignore a batch hit that finishes after logout', () async {
         final pending = store.readPayloadsForKeys(storageKeys: [a]);
         await store.invalidatePendingWrites();
-        await pending;
+        expect(await pending, isEmpty);
         await write([d]);
         expect(jsonDecode((await memory.getString(index))!), [b, c, d]);
       });
@@ -410,6 +410,109 @@ void main() {
             storageKey: '${prefix}agent:dailySales:$index',
           ),
           index < 4 ? isNull : <int>[index],
+        );
+      }
+    });
+
+    group('revoked facts', () {
+      final prefix = AgentQueryFactsKeyPrefix.forUser('first');
+      final a = '${prefix}a:dailySales:1';
+      final b = '${prefix}b:monthlyParcels:1';
+      late _TrackedCacheStore cache;
+      late HiveAgentQueryFactsStore store;
+      setUp(() async {
+        cache = _TrackedCacheStore();
+        store = HiveAgentQueryFactsStore(cache);
+        await store.writePayloads([
+          (storageKey: a, payload: [1], schemaVersion: 1),
+          (storageKey: b, payload: [2], schemaVersion: 1),
+        ]);
+      });
+
+      test(
+        'should suppress a single result when removed during the read',
+        () async {
+          final pending = store.readPayload(storageKey: a);
+          await store.removeKey(a);
+          expect(await pending, isNull);
+        },
+      );
+
+      test('should filter even earlier batches when the last batch revokes an agent', () async {
+        late Future<void> removal;
+        cache.afterRead = (key) {
+          if (key == b) removal = store.removeMatching('${prefix}a:');
+        };
+        final hits = await store.readPayloadsForKeys(
+          storageKeys: [a, ...List.filled(31, 'missing'), b],
+        );
+        await removal;
+        expect(hits, {
+          b: [2],
+        });
+      });
+
+      test('should retry a failed purge before writing a fresh fact without restoring siblings', () async {
+        final sibling = '${prefix}a:dailySales:2';
+        await store.writePayload(
+          storageKey: sibling,
+          payload: [3],
+          schemaVersion: 1,
+        );
+        cache
+          ..dropRemoval = true
+          ..discardKey = sibling;
+        await expectLater(
+          store.removeMatching('${prefix}a:'),
+          throwsStateError,
+        );
+        await expectLater(
+          store.writePayload(storageKey: a, payload: [4], schemaVersion: 1),
+          throwsStateError,
+        );
+        expect(await store.readPayload(storageKey: sibling), isNull);
+        cache.dropRemoval = false;
+        await store.writePayload(storageKey: a, payload: [5], schemaVersion: 1);
+        expect(await store.readPayloadsForKeys(storageKeys: [a, sibling, b]), {
+          a: [5],
+          b: [2],
+        });
+        expect(await cache.getString(sibling), isNull);
+      });
+
+      for (final scope in ['key', 'prefix', 'kind']) {
+        test(
+          'should block only affected facts when a $scope removal is lost',
+          () async {
+            Future<void> remove() => switch (scope) {
+              'key' => store.removeKey(a),
+              'prefix' => store.removeMatching('${prefix}a:'),
+              _ => store.removeMatchingFactKind(
+                userId: 'first',
+                factKind: AgentQueryFactKind.dailySales,
+              ),
+            };
+            cache
+              ..dropRemoval = true
+              ..discardKey = a;
+            await expectLater(remove(), throwsStateError);
+            expect(await store.readPayload(storageKey: a), isNull);
+            expect(await store.readPayloadsForKeys(storageKeys: [a, b]), {
+              b: [2],
+            });
+
+            cache
+              ..dropRemoval = false
+              ..discardKey = null;
+            await remove();
+            expect(await cache.getString(a), isNull);
+            await store.writePayload(
+              storageKey: a,
+              payload: [3],
+              schemaVersion: 1,
+            );
+            expect(await store.readPayload(storageKey: a), [3]);
+          },
         );
       }
     });
@@ -890,12 +993,15 @@ class _TrackedCacheStore implements AppCacheStore {
 
   @override
   Future<void> removeKeysWithPrefix(String prefix) =>
-      _delegate.removeKeysWithPrefix(prefix);
+      removeKeysWhere(prefix: prefix, predicate: (_) => true);
   @override
   Future<void> removeKeysWhere({
     required String prefix,
     required bool Function(String key) predicate,
-  }) => _delegate.removeKeysWhere(prefix: prefix, predicate: predicate);
+  }) => _delegate.removeKeysWhere(
+    prefix: prefix,
+    predicate: (key) => predicate(key) && !(dropRemoval && key == discardKey),
+  );
   @override
   Future<void> clearAll() => _delegate.clearAll();
 }

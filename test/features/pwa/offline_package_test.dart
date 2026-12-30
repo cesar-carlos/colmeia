@@ -41,10 +41,17 @@ class _Cache implements AppCacheStore {
   final data = <String, String>{};
   bool quota = false;
   bool discardWrites = false;
+  bool discardRemovals = false;
+  Future<void> Function()? onPackageRead;
   String? discardKey;
   void Function(String key)? afterWrite;
   @override
-  Future<String?> getString(String key) async => data[key];
+  Future<String?> getString(String key) async {
+    final value = data[key];
+    if (key.startsWith('pwa/package/')) await onPackageRead?.call();
+    return value;
+  }
+
   @override
   Future<void> putString({required String key, required String value}) async {
     if (quota) throw StateError('QuotaExceededError');
@@ -55,6 +62,7 @@ class _Cache implements AppCacheStore {
 
   @override
   Future<void> removeString(String key) async {
+    if (discardRemovals && key.startsWith('pwa/package/')) return;
     data.remove(key);
   }
 
@@ -65,6 +73,7 @@ class _Cache implements AppCacheStore {
 
   @override
   Future<void> removeKeysWithPrefix(String prefix) async {
+    if (discardRemovals) return;
     data.removeWhere((k, _) => k.startsWith(prefix));
   }
 
@@ -113,8 +122,10 @@ void main() {
   late _Authorization authorization;
   late OfflinePackageStore store;
   late PwaPackageService service;
+  late DateTime currentTime;
   late Future<Map<String, dynamic>> Function() load;
   setUp(() {
+    currentTime = now;
     cache = _Cache();
     platform = _Platform();
     authorization = _Authorization();
@@ -134,7 +145,7 @@ void main() {
       cache: cache,
       authorization: authorization,
       loader: (_, _, _, _, _) => load(),
-      clock: () => now,
+      clock: () => currentTime,
     );
   });
   group('offline selection', () {
@@ -209,6 +220,135 @@ void main() {
         expect(await service.read('user', 'other'), isNotNull);
       },
     );
+
+    test('should block a package and deselect it when deletion is silently discarded', () async {
+      await saveOtherStore();
+      await service.synchronize('user', 'agent');
+      cache.discardRemovals = true;
+
+      await expectLater(
+        service.remove('user', 'agent'),
+        issue(OfflinePackageIssue.storageUnavailable),
+      );
+
+      expect(await service.read('user', 'agent'), isNull);
+      expect(await store.read('user', 'agent', now), isNull);
+      expect(await service.selectedAgents('user'), ['other']);
+      expect(await service.read('user', 'other'), isNotNull);
+      cache.discardRemovals = false;
+      await service.synchronize('user', 'agent');
+      expect(await service.read('user', 'agent'), isNotNull);
+    });
+
+    test(
+      'should keep the denial when authorization and package cleanup both fail',
+      () async {
+        await service.synchronize('user', 'agent');
+        cache.discardRemovals = true;
+        when(() => authorization.authorize('agent')).thenThrow(
+          const AuthorizationFailure(message: 'revoked'),
+        );
+
+        await expectLater(
+          service.synchronize('user', 'agent'),
+          throwsA(isA<AuthorizationFailure>()),
+        );
+        expect(await service.read('user', 'agent'), isNull);
+        when(() => platform.online).thenReturn(false);
+        expect(await service.canRestoreOffline('user'), isFalse);
+      },
+    );
+
+    test(
+      'should block the user and clear selections when a bulk deletion is lost',
+      () async {
+        await service.synchronize('user', 'agent');
+        cache.discardRemovals = true;
+        await expectLater(
+          service.clearUser('user'),
+          issue(OfflinePackageIssue.storageUnavailable),
+        );
+        expect(await service.selectedAgents('user'), isEmpty);
+        expect(await service.read('user', 'agent'), isNull);
+        cache.discardRemovals = false;
+        await service.clearUser('user');
+        expect(cache.data[packageKey], isNull);
+      },
+    );
+
+    test(
+      'should keep revoked data blocked when the removal lock fails',
+      () async {
+        await service.synchronize('user', 'agent');
+        when(() => platform.withLock(any(), any()))
+            .thenThrow(StateError('lock failed'));
+        await expectLater(service.remove('user', 'agent'), throwsStateError);
+        expect(await service.read('user', 'agent'), isNull);
+        when(() => platform.online).thenReturn(false);
+        expect(await service.canRestoreOffline('user'), isFalse);
+      },
+    );
+
+    test(
+      'should invalidate the session even when clearing offline packages fails',
+      () async {
+        await service.synchronize('user', 'agent');
+        cache.discardRemovals = true;
+        var revoked = false;
+        final packages = PwaPackageService(
+          platform: platform,
+          store: store,
+          cache: cache,
+          authorization: authorization,
+          loader: (_, _, _, _, _) => load(),
+          clock: () => now,
+          onRevoked: () => revoked = true,
+        );
+        when(() => authorization.authorize('agent')).thenThrow(
+          const SessionFailure(message: 'revoked'),
+        );
+        await expectLater(
+          packages.synchronize('user', 'agent'),
+          throwsA(isA<SessionFailure>()),
+        );
+        expect(revoked, isTrue);
+        expect(await packages.read('user', 'agent'), isNull);
+      },
+    );
+
+    for (final action in ['expiry', 'logout', 'remove', 'clear']) {
+      test(
+        'should reject in-flight package and restore reads after $action',
+        () async {
+          await service.synchronize('user', 'agent');
+          when(() => platform.online).thenReturn(false);
+          final ready = Completer<void>();
+          final resume = Completer<void>();
+          var count = 0;
+          cache.onPackageRead = () {
+            if (++count == 2) ready.complete();
+            return resume.future;
+          };
+          final reading = service.read('user', 'agent');
+          final restoring = service.canRestoreOffline('user');
+          await ready.future;
+          cache.onPackageRead = null;
+          switch (action) {
+            case 'expiry':
+              currentTime = grant().expiresAt;
+            case 'logout':
+              service.invalidateSession();
+            case 'remove':
+              await service.remove('user', 'agent');
+            case 'clear':
+              await service.clearUser('user');
+          }
+          resume.complete();
+          expect(await reading, isNull);
+          expect(await restoring, isFalse);
+        },
+      );
+    }
 
     test(
       'manual removal keeps other selections and permits a new download',

@@ -188,6 +188,11 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
 
     final writes = <AgentQueryFactWrite>[];
     final removals = <String>{};
+    // A network miss for a different day may outlive a cached day's grant.
+    bool lostCacheHit() => prefetchedPayloads.keys.any(
+      (key) => !removals.contains(key) && !guard(key),
+    );
+    if (lostCacheHit()) return const Failure(OperationCancelledFailure());
     final bucketResults = await _loadBucketsInWaves(
       bucketIds: plan.allBucketIdsInRange,
       loadBucket: (bucketId) => _loadBucket(
@@ -215,7 +220,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       ),
     );
 
-    if (cancelScope?.isCancelled ?? false) {
+    if ((cancelScope?.isCancelled ?? false) || lostCacheHit()) {
       return const Failure(OperationCancelledFailure());
     }
 
@@ -226,7 +231,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         guard: guard,
         refresh: cachePolicy == AgentQueryLoadPolicy.forceRefresh,
       );
-      if (cancelScope?.isCancelled ?? false) {
+      if ((cancelScope?.isCancelled ?? false) || lostCacheHit()) {
         return const Failure(OperationCancelledFailure());
       }
     }

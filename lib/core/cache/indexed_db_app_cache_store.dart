@@ -6,7 +6,7 @@ import 'package:idb_shim/idb.dart';
 
 /// Reads committed values directly so separate browser tabs share invalidation.
 class IndexedDbAppCacheStore
-    implements CheckedAppCacheStore, BatchAppCacheStore {
+    implements CheckedAppCacheStore, BatchAppCacheStore, CheckedCachePurge {
   IndexedDbAppCacheStore(IdbFactory factory)
     : _factoryProvider = (() => factory);
 
@@ -152,6 +152,14 @@ class IndexedDbAppCacheStore
   }
 
   @override
+  Future<void> removeStringOrThrow(String key) =>
+      _transaction<void>(idbModeReadWrite, (store) => store.delete(key));
+
+  @override
+  Future<void> clearAllOrThrow() =>
+      _transaction<void>(idbModeReadWrite, (store) => store.clear());
+
+  @override
   Future<void> removeString(String key) async {
     await _run<void>(
       'removeString',
@@ -182,15 +190,35 @@ class IndexedDbAppCacheStore
     required bool Function(String key) predicate,
   }) async {
     if (prefix.isEmpty) return;
-    await _run<void>('removeKeysWhere', idbModeReadWrite, (store) async {
-      final keys = (await store.getAllKeys(_prefixRange(prefix)))
-          .whereType<String>()
-          .where(
-            (key) => key.startsWith(prefix) && predicate(key),
-          )
-          .toList(growable: false);
-      await Future.wait(keys.map(store.delete));
-    });
+    await _run<void>(
+      'removeKeysWhere',
+      idbModeReadWrite,
+      (store) => _deleteMatching(store, prefix, predicate),
+    );
+  }
+
+  @override
+  Future<void> removeKeysWhereOrThrow({
+    required String prefix,
+    required bool Function(String key) predicate,
+  }) async {
+    if (prefix.isEmpty) throw ArgumentError.value(prefix, 'prefix');
+    await _transaction<void>(
+      idbModeReadWrite,
+      (store) => _deleteMatching(store, prefix, predicate),
+    );
+  }
+
+  Future<void> _deleteMatching(
+    ObjectStore store,
+    String prefix,
+    bool Function(String key) predicate,
+  ) async {
+    final keys = (await store.getAllKeys(_prefixRange(prefix)))
+        .whereType<String>()
+        .where((key) => key.startsWith(prefix) && predicate(key))
+        .toList(growable: false);
+    await Future.wait(keys.map(store.delete));
   }
 
   @override

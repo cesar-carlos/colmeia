@@ -53,20 +53,24 @@ void registerInjectorAuth(GetIt getIt) {
             ? null
             : getIt<PwaPackageService>().canRestoreOffline(user),
         beforeCacheClear: () async {
-          if (getIt.isRegistered<AgentQueryFactsStore>()) {
-            await getIt<AgentQueryFactsStore>().invalidatePendingWrites();
+          // Session decoding can fail before the user-specific cleanup runs.
+          try {
+            getIt<PwaPackageService>().invalidateSession();
+            getIt<PwaPlatform>().broadcastLogout();
+          } finally {
+            if (getIt.isRegistered<AgentQueryFactsStore>()) {
+              await getIt<AgentQueryFactsStore>().invalidatePendingWrites();
+            }
           }
         },
         beforeLocalLogout: (user) async {
-          getIt<PwaPlatform>().broadcastLogout();
-          await getIt<PwaPackageService>().clearUser(user);
-          if (getIt<PwaPlatform>().supported) {
-            try {
-              await getIt<PushSubscriptions>().disable(user);
-            } on Object {
-              AppLogger.warning('PWA push removal pending reconciliation');
-            }
-          }
+          await Future.wait<void>([
+            getIt<PwaPackageService>().clearUser(user),
+            if (getIt<PwaPlatform>().supported)
+              getIt<PushSubscriptions>().disable(user).catchError((Object _) {
+                AppLogger.warning('PWA push removal pending reconciliation');
+              }),
+          ]);
         },
       ),
     )

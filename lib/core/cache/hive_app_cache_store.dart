@@ -2,7 +2,7 @@ import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:hive_ce/hive_ce.dart';
 
-class HiveAppCacheStore implements CheckedAppCacheStore {
+class HiveAppCacheStore implements CheckedAppCacheStore, CheckedCachePurge {
   HiveAppCacheStore(this._box);
 
   final Box<String> _box;
@@ -15,6 +15,36 @@ class HiveAppCacheStore implements CheckedAppCacheStore {
   @override
   Future<void> putStringOrThrow({required String key, required String value}) =>
       _box.put(key, value);
+
+  @override
+  Future<void> removeStringOrThrow(String key) async {
+    await _box.delete(key);
+    if (_box.containsKey(key)) {
+      throw StateError('Hive deletion was not confirmed');
+    }
+  }
+
+  @override
+  Future<void> removeKeysWhereOrThrow({
+    required String prefix,
+    required bool Function(String key) predicate,
+  }) async {
+    if (prefix.isEmpty) throw ArgumentError.value(prefix, 'prefix');
+    final keys = _box.keys
+        .whereType<String>()
+        .where((key) => key.startsWith(prefix) && predicate(key))
+        .toList(growable: false);
+    await _box.deleteAll(keys);
+    if (keys.any(_box.containsKey)) {
+      throw StateError('Hive purge was not confirmed');
+    }
+  }
+
+  @override
+  Future<void> clearAllOrThrow() async {
+    await _box.clear();
+    if (_box.isNotEmpty) throw StateError('Hive clear was not confirmed');
+  }
 
   @override
   Future<String?> getString(String key) async {
@@ -34,7 +64,7 @@ class HiveAppCacheStore implements CheckedAppCacheStore {
   @override
   Future<void> removeString(String key) async {
     try {
-      await _box.delete(key);
+      await removeStringOrThrow(key);
     } on Object catch (error, stackTrace) {
       AppLogger.warning(
         'Hive cache delete failed',
@@ -55,13 +85,7 @@ class HiveAppCacheStore implements CheckedAppCacheStore {
       return;
     }
     try {
-      final keys = _box.keys
-          .whereType<String>()
-          .where((key) => key.startsWith(prefix))
-          .toList(growable: false);
-      for (final key in keys) {
-        await _box.delete(key);
-      }
+      await removeKeysWhereOrThrow(prefix: prefix, predicate: (_) => true);
     } on Object catch (error, stackTrace) {
       AppLogger.warning(
         'Hive cache prefix delete failed',
@@ -84,13 +108,7 @@ class HiveAppCacheStore implements CheckedAppCacheStore {
       return;
     }
     try {
-      final keys = _box.keys
-          .whereType<String>()
-          .where((key) => key.startsWith(prefix) && predicate(key))
-          .toList(growable: false);
-      for (final key in keys) {
-        await _box.delete(key);
-      }
+      await removeKeysWhereOrThrow(prefix: prefix, predicate: predicate);
     } on Object catch (error, stackTrace) {
       AppLogger.warning(
         'Hive cache predicate delete failed',
@@ -129,7 +147,7 @@ class HiveAppCacheStore implements CheckedAppCacheStore {
   @override
   Future<void> clearAll() async {
     try {
-      await _box.clear();
+      await clearAllOrThrow();
       AppLogger.debug(
         'Hive app cache cleared',
         context: const <String, Object?>{'operation': 'clearAll'},

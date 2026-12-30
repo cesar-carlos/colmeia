@@ -527,22 +527,27 @@ class AuthRepositoryImpl implements AuthRepository {
     String? refreshToken;
     try {
       await _sessionEvents.guard.serialize(() async {
-        final session = await _localDataSource.readSession();
-        if (session != null) {
-          refreshToken = session.refreshToken;
-          try {
-            await beforeLocalLogout?.call(session.userId);
-          } on Object {
-            AppLogger.warning(
-              'PWA logout cleanup failed; local session will still be cleared',
-            );
-          }
-        }
-        await _localDataSource.clearSession();
         try {
-          await beforeCacheClear?.call();
+          final session = await _localDataSource.readSession();
+          if (session != null) {
+            refreshToken = session.refreshToken;
+            try {
+              await beforeLocalLogout?.call(session.userId);
+            } on Object catch (error, stack) {
+              AppLogger.warning(
+                'PWA logout cleanup failed',
+                error: error,
+                stackTrace: stack,
+              );
+            }
+          }
         } finally {
-          await _appCacheStore.clearAll();
+          // A corrupt or inaccessible session must not prevent local erasure.
+          try {
+            await _localDataSource.clearSession();
+          } finally {
+            await _clearPrivateCache();
+          }
         }
       });
     } finally {
@@ -560,6 +565,19 @@ class AuthRepositoryImpl implements AuthRepository {
             stackTrace: stackTrace,
           );
         }
+      }
+    }
+  }
+
+  Future<void> _clearPrivateCache() async {
+    try {
+      await beforeCacheClear?.call();
+    } finally {
+      final cache = _appCacheStore;
+      if (cache is CheckedCachePurge) {
+        await cache.clearAllOrThrow();
+      } else {
+        await cache.clearAll();
       }
     }
   }

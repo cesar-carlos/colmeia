@@ -41,6 +41,51 @@ void main() {
     await sessionEvents.dispose();
   });
 
+  test('should still delete credentials and private data when session decoding fails', () async {
+    const corrupt = FormatException('Invalid session');
+    when(local.readSession).thenThrow(corrupt);
+    when(local.clearSession).thenAnswer((_) async {});
+    when(cache.clearAll).thenAnswer((_) async {});
+    var drained = false;
+    final repo = AuthRepositoryImpl(
+      localDataSource: local,
+      remoteDataSource: remote,
+      appCacheStore: cache,
+      sessionEvents: sessionEvents,
+      beforeCacheClear: () async => drained = true,
+    );
+
+    final result = await repo.logout();
+
+    expect(result.exceptionOrNull()?.cause, same(corrupt));
+    expect(drained, isTrue);
+    verify(local.clearSession).called(1);
+    verify(cache.clearAll).called(1);
+    verifyNever(() => remote.logout(refreshToken: any(named: 'refreshToken')));
+  });
+
+  test('should purge private data and revoke the captured token when credential deletion fails', () async {
+    final failure = StateError('Storage unavailable');
+    when(local.readSession).thenAnswer(
+      (_) async => AuthSessionModel(
+        userId: 'u1',
+        email: 'u1@corp.com',
+        accessToken: 'at',
+        refreshToken: 'rt',
+        expiresAt: DateTime.utc(2026),
+      ),
+    );
+    when(local.clearSession).thenThrow(failure);
+    when(cache.clearAll).thenAnswer((_) async {});
+    when(() => remote.logout(refreshToken: 'rt')).thenAnswer((_) async {});
+
+    final result = await repository.logout();
+
+    expect(result.exceptionOrNull()?.cause, same(failure));
+    verify(cache.clearAll).called(1);
+    verify(() => remote.logout(refreshToken: 'rt')).called(1);
+  });
+
   test(
     'logout drains queued facts and rejects late writes even without a session',
     () async {

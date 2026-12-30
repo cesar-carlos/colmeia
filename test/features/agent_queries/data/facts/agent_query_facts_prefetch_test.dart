@@ -110,6 +110,19 @@ void main() {
     },
   );
 
+  test(
+    'should discard a prefetched key when it is revoked during a second read',
+    () async {
+      await AgentQueryFactsPrefetch.run(prefetch, () async {
+        final pending = read(keys: [day, other]);
+        await store.removeKey(day);
+        expect(await pending, {
+          other: [2],
+        });
+      });
+    },
+  );
+
   test('should discard a probe after replacement or invalidation', () async {
     await store.writePayload(storageKey: day, payload: [4], schemaVersion: 2);
     await AgentQueryFactsPrefetch.run(prefetch, () async {

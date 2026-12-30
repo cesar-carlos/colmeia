@@ -39,3 +39,56 @@ abstract interface class CheckedAppCacheStore implements AppCacheStore {
 abstract interface class BatchAppCacheStore implements AppCacheStore {
   Future<Map<String, String>> getStrings(List<String> keys);
 }
+
+/// Private data must be purged durably. Ordinary cache cleanup is best effort.
+abstract interface class CheckedCachePurge implements AppCacheStore {
+  Future<void> removeStringOrThrow(String key);
+
+  Future<void> removeKeysWhereOrThrow({
+    required String prefix,
+    required bool Function(String key) predicate,
+  });
+
+  Future<void> clearAllOrThrow();
+}
+
+extension PrivateCacheRemoval on AppCacheStore {
+  Future<void> purgeKey(String key) async {
+    final cache = this;
+    if (cache is CheckedCachePurge) return cache.removeStringOrThrow(key);
+    await removeString(key);
+    final remaining = cache is CheckedAppCacheStore
+        ? await cache.getStringOrThrow(key)
+        : await getString(key);
+    if (remaining != null) throw StateError('Cache removal was not confirmed');
+  }
+
+  Future<void> purgeMatching(
+    String prefix, {
+    bool Function(String key)? predicate,
+  }) async {
+    if (prefix.isEmpty) throw ArgumentError.value(prefix, 'prefix');
+    final cache = this;
+    if (cache is CheckedCachePurge) {
+      return cache.removeKeysWhereOrThrow(
+        prefix: prefix,
+        predicate: predicate ?? (_) => true,
+      );
+    }
+    if (predicate == null) {
+      await removeKeysWithPrefix(prefix);
+    } else {
+      await removeKeysWhere(prefix: prefix, predicate: predicate);
+    }
+    // Legacy stores expose key enumeration only through this predicate.
+    var remaining = false;
+    await removeKeysWhere(
+      prefix: prefix,
+      predicate: (key) {
+        if (predicate?.call(key) ?? true) remaining = true;
+        return false;
+      },
+    );
+    if (remaining) throw StateError('Cache purge was not confirmed');
+  }
+}
