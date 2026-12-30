@@ -1,6 +1,7 @@
 import 'package:colmeia/core/cache/indexed_db_app_cache_store.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:idb_shim/idb_client_memory.dart';
+import 'package:idb_shim/idb_shim.dart';
 import 'package:mocktail/mocktail.dart';
 
 class _UnavailableFactory extends Mock implements IdbFactory {}
@@ -11,13 +12,18 @@ void main() {
   late IndexedDbAppCacheStore second;
 
   setUp(() {
-    factory = newIdbFactoryMemory();
+    factory = kIsWeb
+        ? idbFactoryWeb.sandbox(
+            path: 'cache-test-${DateTime.now().microsecondsSinceEpoch}',
+          )
+        : newIdbFactoryMemory();
     first = IndexedDbAppCacheStore(factory);
     second = IndexedDbAppCacheStore(factory);
   });
   tearDown(() async {
     await first.close();
     await second.close();
+    await factory.deleteDatabase(IndexedDbAppCacheStore.databaseName);
   });
 
   test(
@@ -41,6 +47,50 @@ void main() {
       expect(await second.getString('user:a'), isNull);
       await second.putString(key: 'user:b', value: 'b');
       expect(await first.getString('user:b'), 'b');
+    },
+  );
+
+  test('batched reads see committed changes from other connections and omit misses', () async {
+    const keys = ['user:b', 'missing', 'user:a', 'user:b'];
+    await first.putString(key: 'user:a', value: 'one');
+    await first.putString(key: 'user:b', value: 'two');
+    expect(await second.getStrings(keys), {'user:b': 'two', 'user:a': 'one'});
+    await first.removeString('user:b');
+    await first.putString(key: 'user:a', value: 'new');
+    expect(await second.getStrings(keys), {'user:a': 'new'});
+    await first.clearAll();
+    expect(await second.getStrings(keys), isEmpty);
+  });
+
+  test(
+    'non-string values do not hide neighboring strings in the same batch',
+    () async {
+      await first.putString(key: 'good', value: 'ok');
+      final db = await factory.open(IndexedDbAppCacheStore.databaseName);
+      addTearDown(db.close);
+      const box = IndexedDbAppCacheStore.objectStoreName;
+      final tx = db.transaction(box, idbModeReadWrite);
+      await tx.objectStore(box).put(42, 'bad');
+      await tx.completed;
+      expect(await second.getStrings(['bad', 'good']), {'good': 'ok'});
+    },
+  );
+
+  test(
+    'an empty batch skips opening storage and a failed open can be retried',
+    () async {
+      await first.putString(key: 'a', value: 'committed');
+      var opens = 0;
+      final cache = IndexedDbAppCacheStore.lazy(() {
+        if (++opens == 1) throw StateError('storage unavailable');
+        return factory;
+      });
+      addTearDown(cache.close);
+      expect(await cache.getStrings([]), isEmpty);
+      expect(opens, 0);
+      expect(await cache.getStrings(['a']), isEmpty);
+      expect(await cache.getStrings(['a']), {'a': 'committed'});
+      expect(opens, 2);
     },
   );
 

@@ -4,6 +4,7 @@ import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_result_completeness.dart';
+import 'package:colmeia/features/agent_queries/data/agent_sql_result_snapshot.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
@@ -122,6 +123,7 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
       scope: (request.trimmedRequestingUserId, request.trimmedAgentId),
       cancelScope: cancelScope,
       execute: () => _delegate.executeSql(request, cancelScope: cancelScope),
+      snapshot: AgentSqlResultSnapshot.of,
       canCache: (value) =>
           AgentSqlResultCompleteness.canCacheUnary(value, request: request),
     );
@@ -168,6 +170,7 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
       cancelScope: cancelScope,
       execute: () =>
           _delegate.executeSqlBatch(request, cancelScope: cancelScope),
+      snapshot: AgentSqlBatchResultSnapshot.of,
       canCache: (batch) => AgentSqlResultCompleteness.canCacheBatch(
         batch,
         commandCount: request.commands.length,
@@ -182,6 +185,7 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
     required (String?, String) scope,
     required AgentQueriesCancelScope? cancelScope,
     required Future<AppResult<T>> Function() execute,
+    required T Function(T) snapshot,
     required bool Function(T) canCache,
   }) async {
     final id = key == null ? null : (T, key);
@@ -212,7 +216,9 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
         if (previous != null && identical(_entries[id], previous)) {
           _entries.remove(id)?.unlink();
         } else if (_latest[id] == load && canCache(value)) {
-          _store(id, result, scope);
+          final cached = Success<T, AppFailure>(snapshot(value));
+          _store(id, cached, scope);
+          return cached;
         }
       }
       return result;

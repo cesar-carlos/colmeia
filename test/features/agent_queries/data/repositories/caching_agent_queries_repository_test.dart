@@ -314,6 +314,220 @@ void main() {
     check(caching.cacheMisses).equals(1);
   });
 
+  group('immutable SQL results', () {
+    const batch = AgentSqlExecuteBatchRequest(
+      agentId: 'agent-1',
+      commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT 1')],
+    );
+
+    test(
+      'single SQL snapshots nested rows once and preserves pagination',
+      () async {
+        final detail = <String, dynamic>{'id': 9};
+        final values = <dynamic>[detail, null];
+        final rows = <Map<String, dynamic>>[
+          {'value': 1, 'values': values},
+        ];
+        const page = AgentSqlPaginationResult(
+          returnedRows: 1,
+          nextCursor: 'next',
+        );
+        final delegate = _SequenceAgentQueriesRepository()
+          ..enqueue(
+            Success(
+              AgentSqlExecutionResult(
+                rows: rows,
+                rowCount: 1,
+                affectedRows: 2,
+                executionId: 'run',
+                pagination: page,
+              ),
+            ),
+          );
+        final cache = CachingAgentQueriesRepository(delegate: delegate);
+        final first = (await cache.executeSql(baseRequest)).getOrThrow();
+        detail['id'] = -1;
+        values.clear();
+        rows.single['value'] = -1;
+        rows.clear();
+        final hit = (await cache.executeSql(baseRequest)).getOrThrow();
+        expect(hit, same(first));
+        expect(hit.rows, [
+          {
+            'value': 1,
+            'values': [
+              {'id': 9},
+              null,
+            ],
+          },
+        ]);
+        expect(hit.executionId, 'run');
+        expect(hit.affectedRows, 2);
+        expect(hit.pagination, same(page));
+        expect(hit.rows.clear, throwsUnsupportedError);
+        expect(() => first.rows.single['value'] = 5, throwsUnsupportedError);
+        final nested = hit.rows.single['values'] as List;
+        expect(nested.clear, throwsUnsupportedError);
+        expect(() => (nested.first as Map)['id'] = 5, throwsUnsupportedError);
+        expect(delegate.callCount, 1);
+      },
+    );
+
+    test(
+      'batch isolates items, rows, column metadata and diagnostic payloads',
+      () async {
+        final column = <String, dynamic>{
+          'name': 'id',
+          'flags': ['key'],
+        };
+        final diagnostic = <String, dynamic>{
+          'extra': {'code': 0},
+        };
+        final row = <String, dynamic>{'id': 7};
+        final items = [
+          AgentSqlBatchExecutionItem(
+            index: 0,
+            ok: true,
+            rows: [row],
+            rowCount: 1,
+            affectedRows: 1,
+            columnMetadata: [column],
+            errorPayload: diagnostic,
+            error: 'info',
+          ),
+        ];
+        final delegate = _SequenceAgentQueriesRepository()
+          ..enqueueBatch(
+            Success(
+              AgentSqlBatchExecutionResult(
+                items: items,
+                totalCommands: 1,
+                successfulCommands: 1,
+                failedCommands: 0,
+                executionId: 'batch-run',
+              ),
+            ),
+          );
+        final cache = CachingAgentQueriesRepository(delegate: delegate);
+        final first = (await cache.executeSqlBatch(batch)).getOrThrow();
+        row.clear();
+        (column['flags'] as List).clear();
+        column.clear();
+        diagnostic.clear();
+        items.clear();
+        final hit = (await cache.executeSqlBatch(batch)).getOrThrow();
+        expect(hit, same(first));
+        expect(hit.executionId, 'batch-run');
+        expect(hit.items.clear, throwsUnsupportedError);
+        final item = hit.indexByCommand(expectedCount: 1)[0]!;
+        expect(item.affectedRows, 1);
+        expect(item.error, 'info');
+        expect(item.rows.single, {'id': 7});
+        expect(item.rows.clear, throwsUnsupportedError);
+        expect(item.rows.single.clear, throwsUnsupportedError);
+        expect(item.columnMetadata.single, {
+          'name': 'id',
+          'flags': ['key'],
+        });
+        expect(item.columnMetadata.clear, throwsUnsupportedError);
+        expect(item.columnMetadata.single.clear, throwsUnsupportedError);
+        expect(
+          (item.columnMetadata.single['flags'] as List).clear,
+          throwsUnsupportedError,
+        );
+        expect(item.errorPayload, {
+          'extra': {'code': 0},
+        });
+        expect(
+          (item.errorPayload!['extra'] as Map).clear,
+          throwsUnsupportedError,
+        );
+        expect(delegate.batchCallCount, 1);
+      },
+    );
+
+    for (final batchMode in [false, true]) {
+      test(
+        'coalesced misses and hits share one immutable response (batch: $batchMode)',
+        () async {
+          final barrier = Completer<void>();
+          final delegate = _SequenceAgentQueriesRepository()
+            ..barrier = barrier.future
+            ..enqueue(_successResult(rowCount: 1))
+            ..enqueueBatch(_successBatchResult());
+          final cache = CachingAgentQueriesRepository(
+            delegate: CoalescingAgentQueriesRepository(delegate: delegate),
+          );
+          Future<Map<String, dynamic>> read() async => batchMode
+              ? (await cache.executeSqlBatch(batch))
+                    .getOrThrow()
+                    .items
+                    .single
+                    .rows
+                    .single
+              : (await cache.executeSql(baseRequest)).getOrThrow().rows.single;
+          final first = read();
+          final second = read();
+          barrier.complete();
+          final row = await first;
+          expect(row.clear, throwsUnsupportedError);
+          expect(await second, same(row));
+          expect(await read(), same(row));
+          expect(delegate.callCount + delegate.batchCallCount, 1);
+          expect(cache.cacheHits + cache.batchCacheHits, 1);
+        },
+      );
+    }
+
+    test(
+      'a shared transport failure reaches all callers without caching',
+      () async {
+        const failure = NetworkFailure(message: 'offline');
+        final delegate = _SequenceAgentQueriesRepository()
+          ..enqueue(const Failure(failure))
+          ..enqueue(_successResult(rowCount: 1));
+        final cache = CachingAgentQueriesRepository(
+          delegate: CoalescingAgentQueriesRepository(delegate: delegate),
+        );
+        final results = await Future.wait([
+          cache.executeSql(baseRequest),
+          cache.executeSql(baseRequest),
+        ]);
+        expect(
+          results.map((result) => result.exceptionOrNull()),
+          everyElement(same(failure)),
+        );
+        expect(cache.cacheSize, 0);
+        expect((await cache.executeSql(baseRequest)).getOrThrow().rowCount, 1);
+        expect(delegate.callCount, 2);
+      },
+    );
+
+    test(
+      'unshared bypasses and disabled cache pass the original through',
+      () async {
+        final result = _successResult(rowCount: 1);
+        final delegate = _SequenceAgentQueriesRepository()
+          ..enqueue(result)
+          ..enqueue(result);
+        final cache = CachingAgentQueriesRepository(delegate: delegate);
+        final disabled = CachingAgentQueriesRepository(
+          delegate: delegate,
+          maxCacheSize: 0,
+        );
+        expect(
+          await cache.executeSql(
+            baseRequest.copyWith(skipTransportCache: true),
+          ),
+          same(result),
+        );
+        expect(await disabled.executeSql(baseRequest), same(result));
+        expect(cache.cacheSize, 0);
+        expect(disabled.cacheSize, 0);
+      },
+    );
+  });
+
   test('should not cache empty successful responses', () async {
     final delegate = _SequenceAgentQueriesRepository();
     final caching = CachingAgentQueriesRepository(delegate: delegate);
@@ -682,13 +896,11 @@ void main() {
           same(entry.value),
         );
         expect(caching.cacheSize, 0);
+        final retry = (await caching.executeSqlBatch(request)).getOrThrow();
+        expect(retry.items.map((item) => item.index), [1, 0]);
         expect(
           (await caching.executeSqlBatch(request)).getOrThrow(),
-          same(recovered),
-        );
-        expect(
-          (await caching.executeSqlBatch(request)).getOrThrow(),
-          same(recovered),
+          same(retry),
         );
         expect(delegate.batchCallCount, 2);
         expect(caching.batchCacheHits, 1);

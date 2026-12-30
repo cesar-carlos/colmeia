@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
+import 'package:colmeia/features/agent_queries/data/agent_sql_result_snapshot.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_queries_request_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_progress.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
@@ -16,12 +17,17 @@ import 'package:result_dart/result_dart.dart';
 typedef _QueryKey = (String? user, String agent, String fingerprint);
 typedef _Pending<T extends Object> = Map<_QueryKey, _Queries<T>>;
 
+final class _Flight<T extends Object> {
+  final result = Completer<AppResult<T>>();
+  bool joined = false;
+}
+
 // A different trace or cache policy starts a new request. Older requests
 // stay revocable but cannot be rejoined after a refresh or an eviction.
 final class _Queries<T extends Object> {
   final active = <Completer<AppResult<T>>>{};
   (bool bypass, String? traceId, AgentQueryProgressObserver? observer)? scope;
-  Completer<AppResult<T>>? latest;
+  _Flight<T>? latest;
 }
 
 /// Deduplicates identical requests that are in-flight simultaneously.
@@ -60,6 +66,7 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
     bypass: request.skipTransportCache,
     cancelScope: cancelScope,
     operation: 'executeAgentSql',
+    snapshot: AgentSqlResultSnapshot.of,
     execute: () => _delegate.executeSql(request, cancelScope: cancelScope),
   );
 
@@ -77,6 +84,7 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
     bypass: request.skipTransportCache,
     cancelScope: cancelScope,
     operation: 'executeAgentSqlBatch',
+    snapshot: AgentSqlBatchResultSnapshot.of,
     execute: () => _delegate.executeSqlBatch(request, cancelScope: cancelScope),
   );
 
@@ -86,6 +94,7 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
     required bool bypass,
     required AgentQueriesCancelScope? cancelScope,
     required String operation,
+    required T Function(T) snapshot,
     required Future<AppResult<T>> Function() execute,
   }) {
     final cancelled = cancelScope?.cancellationFailure;
@@ -108,18 +117,20 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
           if (cancelScope != null) 'traceId': cancelScope.traceId,
         },
       );
-      return existing.future;
+      existing.joined = true;
+      return existing.result.future;
     }
 
-    final shared = Completer<AppResult<T>>();
+    final flight = _Flight<T>();
+    final shared = flight.result;
     queries
       ..scope = scope
-      ..latest = shared
+      ..latest = flight
       ..active.add(shared);
 
     void finish() {
       queries.active.remove(shared);
-      if (queries.latest == shared) {
+      if (queries.latest == flight) {
         queries
           ..latest = null
           ..scope = null;
@@ -134,20 +145,23 @@ class CoalescingAgentQueriesRepository implements AgentQueriesRepository {
       finish();
       shared.complete(Failure(cancelScope.cancellationFailure!));
     });
-    unawaited(
-      Future.sync(execute).then<void>(
-        (value) {
-          if (shared.isCompleted) return;
-          finish();
-          shared.complete(value);
-        },
-        onError: (Object error, StackTrace stack) {
-          if (shared.isCompleted) return;
-          finish();
-          shared.completeError(error, stack);
-        },
-      ),
-    );
+
+    Future<void> dispatch() async {
+      try {
+        final value = await execute();
+        if (shared.isCompleted) return;
+        // Isolate shared responses once, before any reader can mutate them.
+        final result = flight.joined ? value.map(snapshot) : value;
+        finish();
+        shared.complete(result);
+      } on Object catch (error, stack) {
+        if (shared.isCompleted) return;
+        finish();
+        shared.completeError(error, stack);
+      }
+    }
+
+    unawaited(dispatch());
     return unregister == null
         ? shared.future
         : shared.future.whenComplete(unregister);

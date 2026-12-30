@@ -33,3 +33,9 @@ abstract interface class CheckedAppCacheStore implements AppCacheStore {
 
   Future<void> putStringOrThrow({required String key, required String value});
 }
+
+/// Reads a caller-sized batch in one transaction. Missing or unreadable
+/// values are omitted, just as [AppCacheStore.getString] returns null.
+abstract interface class BatchAppCacheStore implements AppCacheStore {
+  Future<Map<String, String>> getStrings(List<String> keys);
+}

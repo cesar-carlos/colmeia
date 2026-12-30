@@ -1163,23 +1163,28 @@ void main() {
         verify(() => packages.remove('user', 'agent')).called(1);
       });
 
-      test('should read one payload for concurrent SQL and batch requests and recheck every permission', () async {
+      test('concurrent SQL and batch reads share one payload and one pending permission check', () async {
         await writer.save(schedule);
         await publish(42);
         memory.reads.clear();
+        final probe = Completer<RefreshAgentAvailability>();
+        when(() => presence.reconcile('user', 'agent'))
+            .thenAnswer((_) => probe.future);
 
         Future<int> readBatch() async {
           final result = await repository.executeSqlBatch(batch);
           return result.getOrThrow().items.single.rows.single['value'] as int;
         }
 
-        final results = await Future.wait([
+        final results = Future.wait([
           for (var i = 0; i < 5; i++) ...[readValue(), readBatch()],
         ]);
+        await pumpEventQueue();
+        probe.complete(RefreshAgentAvailability.online);
 
-        expect(results, everyElement(42));
+        expect(await results, everyElement(42));
         expect(payloadReads(), hasLength(1));
-        verify(() => presence.reconcile('user', 'agent')).called(10);
+        verify(() => presence.reconcile('user', 'agent')).called(1);
         verifyZeroInteractions(queries);
       });
 
@@ -1281,6 +1286,176 @@ void main() {
         },
       );
     });
+
+    test('parallel authorization is isolated by both user and agent', () async {
+      final otherAgent = request.copyWith(agentId: 'other');
+      final otherUser = request.copyWith(requestingUserId: 'other');
+      final now = DateTime.now();
+      final period = schedule.resolvePeriod(now);
+      for (final user in ['user', 'other']) {
+        final records = <CacheRefreshRecord>[];
+        for (final query in [request, otherAgent, otherUser]) {
+          if (query.requestingUserId != user) continue;
+          final agent = query.agentId;
+          final record = CacheRefreshRecord(
+            schedule: CacheRefreshSchedule(
+              id: agent,
+              userId: user,
+              agentId: agent,
+              reportId: 'report',
+            ),
+            revision: 'revision',
+            state: CacheRefreshState(lastSuccess: now.toUtc()),
+            snapshot: {
+              'complete': true,
+              'periodStart': period.start.toIso8601String(),
+              'periodEnd': period.end.toIso8601String(),
+              'data': {
+                'queries': {
+                  AgentQueriesRequestKey.build(query): {
+                    'kind': 'sql',
+                    'rows': response.rows,
+                    'rowCount': 1,
+                  },
+                },
+              },
+            },
+          );
+          records.add(record);
+          when(() => store.read(user, agent, includeSnapshot: false))
+              .thenAnswer((_) async => record);
+        }
+        when(() => store.list(user)).thenAnswer((_) async => records);
+      }
+      final probe = Completer<RefreshAgentAvailability>();
+      when(() => presence.reconcile('user', 'agent'))
+          .thenAnswer((_) => probe.future);
+      when(() => presence.reconcile('user', 'other'))
+          .thenAnswer((_) async => RefreshAgentAvailability.denied);
+      when(() => presence.reconcile('other', 'agent'))
+          .thenAnswer((_) async => RefreshAgentAvailability.denied);
+      final allowed = repository.executeSql(request);
+      await pumpEventQueue();
+      final denied = [
+        repository.executeSql(otherAgent),
+        repository.executeSql(otherUser),
+      ];
+      await pumpEventQueue();
+      probe.complete(RefreshAgentAvailability.online);
+      expect((await allowed).isSuccess(), isTrue);
+      for (final result in await Future.wait(denied)) {
+        expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+      }
+      verifyZeroInteractions(queries);
+    });
+
+    test(
+      'each reader rechecks its generation after shared authorization',
+      () async {
+        final probe = Completer<RefreshAgentAvailability>();
+        when(() => presence.reconcile('user', 'agent'))
+            .thenAnswer((_) => probe.future);
+        final first = repository.executeSql(request);
+        final second = repository.executeSqlBatch(batch);
+        await pumpEventQueue();
+        probe.complete(RefreshAgentAvailability.online);
+        expect((await first).isSuccess(), isTrue);
+        expect((await second).isSuccess(), isTrue);
+        verify(() => presence.reconcile('user', 'agent')).called(1);
+        verify(() => store.read('user', 'job', includeSnapshot: false))
+            .called(2);
+        verifyZeroInteractions(queries);
+      },
+    );
+
+    test('cancelling one reader leaves the other authorized', () async {
+      final probe = Completer<RefreshAgentAvailability>();
+      final scope = AgentQueriesCancelScope();
+      when(() => presence.reconcile('user', 'agent'))
+          .thenAnswer((_) => probe.future);
+      final first = repository.executeSql(request, cancelScope: scope);
+      final second = repository.executeSqlBatch(batch);
+      await pumpEventQueue();
+      scope.cancelAll();
+      probe.complete(RefreshAgentAvailability.online);
+      expect((await first).exceptionOrNull(), isA<OperationCancelledFailure>());
+      expect((await second).getOrThrow().items.single.rows, response.rows);
+      verify(() => presence.reconcile('user', 'agent')).called(1);
+      verify(() => store.read('user', 'job', includeSnapshot: false)).called(1);
+      verifyZeroInteractions(queries);
+    });
+
+    test('a retry does not join an abandoned presence check', () async {
+      final probe = Completer<RefreshAgentAvailability>();
+      final scope = AgentQueriesCancelScope();
+      when(() => presence.reconcile('user', 'agent'))
+          .thenAnswer((_) => probe.future);
+      final abandoned = repository.executeSql(request, cancelScope: scope);
+      await pumpEventQueue();
+      scope.cancelAll();
+      when(() => presence.reconcile('user', 'agent'))
+          .thenAnswer((_) async => RefreshAgentAvailability.denied);
+      final retry = repository.executeSql(request);
+      await pumpEventQueue();
+      probe.complete(RefreshAgentAvailability.online);
+      expect(
+        (await abandoned).exceptionOrNull(),
+        isA<OperationCancelledFailure>(),
+      );
+      expect((await retry).exceptionOrNull(), isA<AuthorizationFailure>());
+      verify(() => presence.reconcile('user', 'agent')).called(2);
+      verifyZeroInteractions(queries);
+    });
+
+    test(
+      'a shared denial revokes once and the next request checks again',
+      () async {
+        final revoked = <(String, String)>[];
+        repository = ScheduledQuerySnapshots(
+          queries,
+          store,
+          presence,
+          () => true,
+          onRevoked: (user, agent) async => revoked.add((user, agent)),
+        );
+        final probe = Completer<RefreshAgentAvailability>();
+        when(() => presence.reconcile('user', 'agent'))
+            .thenAnswer((_) => probe.future);
+        final first = repository.executeSql(request);
+        final second = repository.executeSqlBatch(batch);
+        await pumpEventQueue();
+        probe.complete(RefreshAgentAvailability.denied);
+        expect((await first).exceptionOrNull(), isA<AuthorizationFailure>());
+        expect((await second).exceptionOrNull(), isA<AuthorizationFailure>());
+        expect(revoked, [('user', 'agent')]);
+        when(() => presence.reconcile('user', 'agent'))
+            .thenAnswer((_) async => RefreshAgentAvailability.online);
+        expect((await repository.executeSql(request)).isSuccess(), isTrue);
+        verify(() => presence.reconcile('user', 'agent')).called(2);
+        verifyZeroInteractions(queries);
+      },
+    );
+
+    test(
+      'a shared network failure reaches both readers and permits a retry',
+      () async {
+        final probe = Completer<RefreshAgentAvailability>();
+        when(() => presence.reconcile('user', 'agent'))
+            .thenAnswer((_) => probe.future);
+        final first = repository.executeSql(request);
+        final second = repository.executeSqlBatch(batch);
+        await pumpEventQueue();
+        const failure = NetworkFailure(message: 'offline');
+        probe.completeError(failure);
+        expect((await first).exceptionOrNull(), same(failure));
+        expect((await second).exceptionOrNull(), same(failure));
+        when(() => presence.reconcile('user', 'agent'))
+            .thenAnswer((_) async => RefreshAgentAvailability.online);
+        expect((await repository.executeSql(request)).isSuccess(), isTrue);
+        verify(() => presence.reconcile('user', 'agent')).called(2);
+        verifyZeroInteractions(queries);
+      },
+    );
 
     for (final batchMode in [false, true]) {
       final mode = batchMode ? 'batch' : 'single';

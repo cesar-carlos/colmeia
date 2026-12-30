@@ -136,6 +136,13 @@ final class ScheduledRangeResult extends AgentSqlExecutionResult {
 
 typedef _QueryIndex = Map<(String, String), List<CacheRefreshRecord>>;
 
+final class _PresenceCheck {
+  _PresenceCheck(this.result);
+
+  final Future<RefreshAgentAvailability> result;
+  int readers = 0;
+}
+
 class ScheduledQuerySnapshots implements AgentQueriesRepository {
   ScheduledQuerySnapshots(
     this._delegate,
@@ -151,9 +158,64 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
   final Future<void> Function(String user, String agent)? _onRevoked;
 
   // Keep one user revision, including misses. Share the first scan across
-  // simultaneous reads. Presence and publication are still checked per hit.
+  // simultaneous reads. Publication is still checked per hit.
   (String, String?)? _indexKey;
   Future<_QueryIndex>? _index;
+  final _checks = <(String, String), _PresenceCheck>{};
+
+  // Share only an outstanding probe. A timeout or cancellation of the last
+  // reader must leave the next request free to start a fresh one.
+  Future<RefreshAgentAvailability> _checkPresence(
+    String user,
+    String agent,
+    AgentQueriesCancelScope? scope,
+  ) async {
+    final link = (user, agent);
+    final check = _checks.putIfAbsent(
+      link,
+      () => _PresenceCheck(_probe(user, agent)),
+    );
+    check.readers++;
+    void detach() {
+      if (identical(_checks[link], check)) _checks.remove(link);
+    }
+
+    final unregister = scope?.registerLocalCancellation(() {
+      if (--check.readers == 0) detach();
+    });
+    try {
+      return await check.result;
+    } finally {
+      unregister?.call();
+      detach();
+    }
+  }
+
+  Future<RefreshAgentAvailability> _probe(String user, String agent) async {
+    try {
+      final availability = await _presence.reconcile(user, agent);
+      if (availability != RefreshAgentAvailability.denied) return availability;
+      throw const AuthorizationFailure(
+        message: 'agent_access_revoked',
+        context: {
+          AgentSqlRpcFailureUiKey.field:
+              AgentSqlRpcFailureUiKey.permissionDenied,
+        },
+      );
+    } on AuthorizationFailure {
+      try {
+        await _onRevoked?.call(user, agent);
+      } on Object catch (error, stack) {
+        // Cleanup failures must never turn a denial into a cache miss.
+        AppLogger.warning(
+          'cache.refresh.revocation_cleanup_failed',
+          context: {'errorType': error.runtimeType.toString()},
+          stackTrace: stack,
+        );
+      }
+      rethrow;
+    }
+  }
 
   Future<_QueryIndex> _queryIndex(
     String user,
@@ -229,20 +291,6 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     try {
       final value = await _read(user, agent, key, kind, decode, cancelScope);
       return value == null ? null : Success(value);
-    } on AuthorizationFailure catch (failure) {
-      if (user != null) {
-        try {
-          await _onRevoked?.call(user, agent);
-        } on Object catch (error, stack) {
-          // Cleanup failures must never turn a denial into a cache miss.
-          AppLogger.warning(
-            'cache.refresh.revocation_cleanup_failed',
-            context: {'errorType': error.runtimeType.toString()},
-            stackTrace: stack,
-          );
-        }
-      }
-      return Failure(failure);
     } on Object catch (error, stackTrace) {
       return Failure(
         mapToAppFailure(
@@ -284,16 +332,7 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
       if (data is! Map || data['queries'] is! Map) continue;
       final entry = (data['queries'] as Map)[key];
       if (entry is! Map<String, dynamic> || entry['kind'] != kind) continue;
-      final availability = await _presence.reconcile(user, agent);
-      if (availability == RefreshAgentAvailability.denied) {
-        throw const AuthorizationFailure(
-          message: 'agent_access_revoked',
-          context: {
-            AgentSqlRpcFailureUiKey.field:
-                AgentSqlRpcFailureUiKey.permissionDenied,
-          },
-        );
-      }
+      final availability = await _checkPresence(user, agent, cancelScope);
       if (availability != RefreshAgentAvailability.online ||
           (cancelScope?.isCancelled ?? false)) {
         return null;

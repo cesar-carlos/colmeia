@@ -20,6 +20,7 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
            maxEntriesPerUser ?? AgentQueryFactsStoreLimits.maxEntriesPerUser;
 
   static const String _lruIndexSuffix = '__lru_v1';
+  static const _readBatchSize = 32;
 
   final AppCacheStore _cacheStore;
   final int _maxEntriesPerUser;
@@ -89,7 +90,14 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     int? expectedSchemaVersion,
   }) async {
     final guard = _current;
-    final payload = await _readPayload(storageKey, expectedSchemaVersion);
+    final raw = _unconfirmed.contains(storageKey)
+        ? null
+        : await _cacheStore.getString(storageKey);
+    final payload = await _decodePayload(
+      storageKey,
+      raw,
+      expectedSchemaVersion,
+    );
     if (payload != null) _recordRead(storageKey, guard);
     return payload;
   }
@@ -105,13 +113,11 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     if (reads.length > _maxEntriesPerUser) reads.remove(reads.first);
   }
 
-  Future<List<int>?> _readPayload(
+  Future<List<int>?> _decodePayload(
     String storageKey,
+    String? raw,
     int? expectedSchemaVersion,
   ) async {
-    final raw = _unconfirmed.contains(storageKey)
-        ? null
-        : await _cacheStore.getString(storageKey);
     if (raw == null || raw.isEmpty) {
       AgentQueryFactsStoreMetrics.instance.misses++;
       return null;
@@ -166,19 +172,37 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
       return const <String, List<int>>{};
     }
     final guard = _current;
-    final payloads = await Future.wait(
-      storageKeys.map((key) => _readPayload(key, expectedSchemaVersion)),
-    );
-    // Preserve request order even when the storage reads finish out of order.
     final result = <String, List<int>>{};
-    for (var i = 0; i < storageKeys.length; i++) {
-      final payload = payloads[i];
-      if (payload != null) {
-        _recordRead(storageKeys[i], guard);
-        result[storageKeys[i]] = payload;
+    for (var start = 0; start < storageKeys.length; start += _readBatchSize) {
+      final end = math.min(start + _readBatchSize, storageKeys.length);
+      final keys = storageKeys.sublist(start, end);
+      final raw = await _readBatch(keys);
+      // Request order, including repeated keys, determines LRU and metrics.
+      for (final key in keys) {
+        final payload = await _decodePayload(
+          key,
+          raw[key],
+          expectedSchemaVersion,
+        );
+        if (payload != null) {
+          _recordRead(key, guard);
+          result[key] = payload;
+        }
       }
     }
     return result;
+  }
+
+  Future<Map<String, String?>> _readBatch(List<String> keys) async {
+    final readable = {
+      for (final key in keys)
+        if (!_unconfirmed.contains(key)) key,
+    }.toList(growable: false);
+    if (readable.isEmpty) return const {};
+    final cache = _cacheStore;
+    if (cache is BatchAppCacheStore) return cache.getStrings(readable);
+    final values = await Future.wait(readable.map(cache.getString));
+    return Map.fromIterables(readable, values);
   }
 
   @override

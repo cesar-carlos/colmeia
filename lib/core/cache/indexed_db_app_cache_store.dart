@@ -5,7 +5,8 @@ import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:idb_shim/idb.dart';
 
 /// Reads committed values directly so separate browser tabs share invalidation.
-class IndexedDbAppCacheStore implements CheckedAppCacheStore {
+class IndexedDbAppCacheStore
+    implements CheckedAppCacheStore, BatchAppCacheStore {
   IndexedDbAppCacheStore(IdbFactory factory)
     : _factoryProvider = (() => factory);
 
@@ -26,7 +27,11 @@ class IndexedDbAppCacheStore implements CheckedAppCacheStore {
     if (_closed) throw StateError('Cache connection is closed');
     final database = _database;
     if (database != null) return database;
-    return _opening ??= _openDatabase();
+    // A blocked factory can throw before the first await in _openDatabase.
+    // Clear the shared future only after it has been assigned.
+    return _opening ??= _openDatabase().whenComplete(() {
+      _opening = null;
+    });
   }
 
   Future<Database> _openDatabase() async {
@@ -61,7 +66,6 @@ class IndexedDbAppCacheStore implements CheckedAppCacheStore {
       return database;
     } finally {
       abandoned = true;
-      _opening = null;
     }
   }
 
@@ -122,6 +126,21 @@ class IndexedDbAppCacheStore implements CheckedAppCacheStore {
       return value is String ? value : null;
     },
   );
+
+  @override
+  Future<Map<String, String>> getStrings(List<String> keys) async {
+    if (keys.isEmpty) return const {};
+    final values = await _run<List<Object?>>(
+      'getStrings',
+      idbModeReadOnly,
+      (store) => Future.wait(keys.map(store.getObject)),
+    );
+    if (values == null) return const {};
+    return {
+      for (var i = 0; i < keys.length; i++)
+        if (values[i] case final String value) keys[i]: value,
+    };
+  }
 
   @override
   Future<void> putString({required String key, required String value}) async {

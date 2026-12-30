@@ -1,17 +1,133 @@
 import 'dart:convert';
 
 import 'package:colmeia/core/cache/app_cache_store.dart';
+import 'package:colmeia/core/cache/indexed_db_app_cache_store.dart';
 import 'package:colmeia/features/agent_queries/data/facts/agent_query_facts_envelope.dart';
 import 'package:colmeia/features/agent_queries/data/facts/hive_agent_query_facts_store.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_fact_kind.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_key_prefix.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_store_metrics.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:idb_shim/idb_shim.dart';
+import 'package:mocktail/mocktail.dart';
 
 import 'memory_agent_query_facts_store.dart';
 
+class _Factory extends Mock implements IdbFactory {}
+
+class _Database extends Mock implements Database {}
+
 void main() {
   group('HiveAgentQueryFactsStore', () {
+    group('bounded reads', () {
+      final keys = List.generate(365, (day) => 'user:a:dailySales:$day');
+      final metrics = AgentQueryFactsStoreMetrics.instance;
+      setUp(metrics.reset);
+      tearDown(metrics.reset);
+
+      test(
+        'a year of daily facts uses twelve read transactions in IndexedDB',
+        () async {
+          const box = IndexedDbAppCacheStore.objectStoreName;
+          final backend = kIsWeb
+              ? idbFactoryWeb.sandbox(
+                  path: 'fact-test-${DateTime.now().microsecondsSinceEpoch}',
+                )
+              : newIdbFactoryMemory();
+          addTearDown(
+            () => backend.deleteDatabase(IndexedDbAppCacheStore.databaseName),
+          );
+          final database = await backend.open(
+            IndexedDbAppCacheStore.databaseName,
+            onUpgradeNeeded: (event) => event.database.createObjectStore(box),
+          );
+          addTearDown(database.close);
+          final seed = database.transaction(box, idbModeReadWrite);
+          final data = seed.objectStore(box);
+          for (final day in [0, 31, 32, 364]) {
+            await data.put(
+              jsonEncode(
+                AgentQueryFactsEnvelope(
+                  schemaVersion: 1,
+                  payloadBase64: base64Encode([day % 256]),
+                ).toJson(),
+              ),
+              keys[day],
+            );
+          }
+          await seed.completed;
+          final db = _Database();
+          when(() => db.objectStoreNames).thenReturn(database.objectStoreNames);
+          when(() => db.onVersionChange)
+              .thenAnswer((_) => database.onVersionChange);
+          when(() => db.transaction(box, idbModeReadOnly))
+              .thenAnswer((_) => database.transaction(box, idbModeReadOnly));
+          final factory = _Factory();
+          when(
+            () => factory.open(
+              any(),
+              onUpgradeNeeded: any(named: 'onUpgradeNeeded'),
+            ),
+          ).thenAnswer((_) async => db);
+          final cache = IndexedDbAppCacheStore(factory);
+          addTearDown(cache.close);
+          final store = HiveAgentQueryFactsStore(cache);
+
+          final hits = await store.readPayloadsForKeys(
+            storageKeys: keys,
+            expectedSchemaVersion: 1,
+          );
+          expect(hits.keys, [keys[0], keys[31], keys[32], keys[364]]);
+          expect(hits.values, [
+            [0],
+            [31],
+            [32],
+            [108],
+          ]);
+          expect(metrics.hits, 4);
+          expect(metrics.misses, 361);
+          verify(() => db.transaction(box, idbModeReadOnly)).called(12);
+        },
+      );
+
+      test(
+        'limits concurrent requests on stores with single-key reads',
+        () async {
+          final cache = _TrackedCacheStore();
+          final store = HiveAgentQueryFactsStore(cache);
+          expect(await store.readPayloadsForKeys(storageKeys: keys), isEmpty);
+          expect(cache.reads, 365);
+          expect(metrics.misses, 365);
+          expect(cache.peakReads, inInclusiveRange(2, 32));
+        },
+      );
+
+      test('batch decoding evicts only corrupt or stale entries and accounts for duplicates', () async {
+        final cache = IndexedDbAppCacheStore(newIdbFactoryMemory());
+        addTearDown(cache.close);
+        final store = HiveAgentQueryFactsStore(cache);
+        await store.writePayloads([
+          (storageKey: keys[0], payload: [1], schemaVersion: 1),
+          (storageKey: keys[1], payload: [2], schemaVersion: 2),
+        ]);
+        await cache.putString(key: keys[2], value: 'broken');
+        final hits = await store.readPayloadsForKeys(
+          storageKeys: [keys[1], keys[0], keys[2], keys[3], keys[1]],
+          expectedSchemaVersion: 2,
+        );
+        expect(hits, {
+          keys[1]: [2],
+        });
+        expect(metrics.hits, 2);
+        expect(metrics.misses, 3);
+        expect(metrics.staleSchemaEvictions, 1);
+        expect(await cache.getString(keys[0]), isNull);
+        expect(await cache.getString(keys[1]), isNotNull);
+        expect(await cache.getString(keys[2]), isNull);
+      });
+    });
+
     group('read recency', () {
       final prefix = AgentQueryFactsKeyPrefix.forUser('first');
       final other = AgentQueryFactsKeyPrefix.forUser('second');
@@ -738,6 +854,8 @@ void main() {
 class _TrackedCacheStore implements AppCacheStore {
   final _delegate = MemoryAppCacheStore();
   int reads = 0;
+  int activeReads = 0;
+  int peakReads = 0;
   int writes = 0;
   int? failAtWrite;
   String? discardKey;
@@ -746,7 +864,10 @@ class _TrackedCacheStore implements AppCacheStore {
   @override
   Future<String?> getString(String key) async {
     reads++;
+    activeReads++;
+    if (activeReads > peakReads) peakReads = activeReads;
     final value = await _delegate.getString(key);
+    activeReads--;
     afterRead?.call(key);
     return value;
   }
