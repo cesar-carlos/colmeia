@@ -115,6 +115,25 @@ void main() {
       check(parsed.items.single.rows.single['id']).equals(1);
     });
 
+    test(
+      'should preserve inconsistent coordinator counters for validation',
+      () {
+        final envelope = agentsCommandResponseToBridgeEnvelope({
+          'response': {
+            'type': 'batch',
+            'total_commands': 1,
+            'successful_commands': 0,
+            'failed_commands': 1,
+            'items': [
+              {'index': 0, 'ok': true, 'rows': <Object?>[]},
+            ],
+          },
+        }, responseType: 'batch');
+        final parsed = AgentSqlBridgeResponse.parseBatchSuccess(envelope);
+        expect(parsed.indexByCommand(expectedCount: 1), isEmpty);
+      },
+    );
+
     test('maps flat response.items batch shape into REST parity envelope', () {
       final envelope = agentsCommandResponseToBridgeEnvelope(
         <String, dynamic>{

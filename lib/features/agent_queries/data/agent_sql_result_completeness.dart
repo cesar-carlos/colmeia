@@ -41,16 +41,19 @@ abstract final class AgentSqlResultCompleteness {
   static AppFailure? failure({
     required int rowCount,
     required int receivedRows,
-    required int maxRows,
+    required int? maxRows,
   }) {
-    if (rowCount == receivedRows && receivedRows < maxRows) return null;
+    if (rowCount == receivedRows &&
+        (maxRows == null || receivedRows < maxRows)) {
+      return null;
+    }
     return UnknownFailure(
       message:
           'Incomplete aggregate result: refine the period or branch filters',
       context: <String, Object?>{
         'rowCount': rowCount,
         'receivedRows': receivedRows,
-        'maxRows': maxRows,
+        'maxRows': ?maxRows,
         AgentSqlRpcFailureUiKey.field:
             AgentSqlRpcFailureUiKey.unexpectedAgentResponse,
       },

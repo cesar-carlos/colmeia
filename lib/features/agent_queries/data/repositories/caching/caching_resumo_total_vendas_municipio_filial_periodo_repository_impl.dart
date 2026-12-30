@@ -1,4 +1,6 @@
 import 'package:colmeia/core/errors/app_result.dart';
+import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
+import 'package:colmeia/features/agent_queries/data/agent_sql_result_completeness.dart';
 import 'package:colmeia/features/agent_queries/data/cache/strategies/resumo_total_vendas_municipio_filial_periodo_cache_strategy.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/agent_query_facts_bucket_batch_support.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/caching/agent_query_facts_bucket_batch_supports.dart';
@@ -61,10 +63,17 @@ final class CachingResumoTotalVendasMunicipioFilialPeriodoRepositoryImpl
                  cachePolicy: cachePolicy,
                );
                final payload = loaded.getOrNull();
-               if (payload != null) {
-                 return Success(payload.rows);
+               if (payload == null) {
+                 return Failure(loaded.exceptionOrNull()!);
                }
-               return Failure(loaded.exceptionOrNull()!);
+               final failure = AgentSqlResultCompleteness.failure(
+                 rowCount: payload.sourceRowCount,
+                 receivedRows: payload.rows.length,
+                 maxRows: AgentQueriesBoundedResultMaxRows
+                     .resumoTotalVendasMunicipioFilialPeriodo,
+               );
+               if (failure != null) return Failure(failure);
+               return Success(payload.rows);
              },
        );
 
@@ -99,6 +108,7 @@ final class CachingResumoTotalVendasMunicipioFilialPeriodoRepositoryImpl
       return Success(
         AgentQueryLoadedRows<ResumoTotalVendasMunicipioFilialPeriodoRow>(
           rows: ResumoTotalVendasMunicipioFilialPeriodoRowMerger.merge(rows),
+          sourceRowCount: rows.length,
         ),
       );
     }

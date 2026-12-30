@@ -53,7 +53,7 @@ Map<String, dynamic> agentsCommandResponseToBridgeEnvelope(
       }
       final items = _readBatchItemsList(responseMap);
       if (items != null) {
-        return _batchItemsToBridgeEnvelope(logical, items);
+        return _batchItemsToBridgeEnvelope(logical, responseMap, items);
       }
     } else if (_isRestParitySingleResponse(responseMap)) {
       return _normalizeBridgeRoot(logical, responseMap);
@@ -203,6 +203,7 @@ List<dynamic>? _readBatchItemsList(Map<String, dynamic> responseMap) {
 
 Map<String, dynamic> _batchItemsToBridgeEnvelope(
   Map<String, dynamic> payload,
+  Map<String, dynamic> response,
   List<dynamic> items,
 ) {
   return <String, dynamic>{
@@ -211,7 +212,15 @@ Map<String, dynamic> _batchItemsToBridgeEnvelope(
       'success': true,
       'item': <String, dynamic>{
         'success': true,
-        'result': <String, dynamic>{'items': items},
+        'result': <String, dynamic>{
+          'items': items,
+          for (final key in const [
+            'total_commands',
+            'successful_commands',
+            'failed_commands',
+          ])
+            if (response.containsKey(key)) key: response[key],
+        },
       },
     },
   };

@@ -107,6 +107,81 @@ void main() {
       },
     );
 
+    final limit = SalesLiveMapBatchLoadConfig.batchMaxRows;
+    for (final (reported, received) in [(12, 1), (limit, limit)]) {
+      test(
+        'should keep only the catalog when sales return $received of $reported rows',
+        () async {
+          when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+            (_) async => Success(
+              _batchResult(
+                commandCount: salesLiveMapBatchCommandCount,
+                rowsByIndex: {
+                  0: [_catalogRow()],
+                  1: List.filled(received, _salesRow()),
+                },
+                rowCounts: {1: reported},
+              ),
+            ),
+          );
+
+          final result = await loader.load(
+            userId: 'user-1',
+            catalogFilter: _catalogFilter(),
+            salesFilter: _salesFilter(),
+            preResolvedResolution: _resolution(
+              _agentTarget('agent-1', token: 'token-1'),
+            ),
+          );
+
+          final loaded = result.getOrThrow();
+          expect(
+            loaded.catalogPage.report.participants.single.rows,
+            hasLength(1),
+          );
+          final sales = loaded.salesReport.participants.single;
+          expect(sales.rows, isEmpty);
+          expect(sales.failure, isA<UnknownFailure>());
+          expect(sales.failure!.context['receivedRows'], received);
+          expect(sales.failure!.context['rowCount'], reported);
+        },
+      );
+    }
+
+    test(
+      'should keep sales when the catalog page row count is inconsistent',
+      () async {
+        when(() => agentQueriesRepository.executeSqlBatch(any())).thenAnswer(
+          (_) async => Success(
+            _batchResult(
+              commandCount: salesLiveMapBatchCommandCount,
+              rowsByIndex: {
+                0: [_catalogRow()],
+                1: [_salesRow()],
+              },
+              rowCounts: {0: 2},
+            ),
+          ),
+        );
+        final result = await loader.load(
+          userId: 'user-1',
+          catalogFilter: _catalogFilter(),
+          salesFilter: _salesFilter(),
+          preResolvedResolution: _resolution(
+            _agentTarget('agent-1', token: 'token-1'),
+          ),
+        );
+        final loaded = result.getOrThrow();
+        final catalog = loaded.catalogPage.report.participants.single;
+        expect(catalog.failure, isA<UnknownFailure>());
+        expect(catalog.rows, isEmpty);
+        expect(
+          loaded.salesReport.participants.single.rows.single.totalVenda,
+          150,
+        );
+      },
+    );
+
     test('keeps sales failure local when catalog succeeds', () async {
       final target = _agentTarget('agent-1', token: 'token-1');
       when(
@@ -458,6 +533,7 @@ AgentSqlBatchExecutionResult _batchResult({
   Map<int, List<Map<String, dynamic>>> rowsByIndex =
       const <int, List<Map<String, dynamic>>>{},
   Set<int> failedIndexes = const <int>{},
+  Map<int, int> rowCounts = const {},
 }) {
   return AgentSqlBatchExecutionResult(
     totalCommands: commandCount,
@@ -469,7 +545,7 @@ AgentSqlBatchExecutionResult _batchResult({
         index: index,
         ok: !failedIndexes.contains(index),
         rows: rowsByIndex[index] ?? const <Map<String, dynamic>>[],
-        rowCount: rowsByIndex[index]?.length ?? 0,
+        rowCount: rowCounts[index] ?? rowsByIndex[index]?.length ?? 0,
       ),
     ),
   );

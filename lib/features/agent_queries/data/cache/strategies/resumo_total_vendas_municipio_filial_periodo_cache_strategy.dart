@@ -28,10 +28,9 @@ final class ResumoTotalVendasMunicipioFilialPeriodoCacheStrategy
   AgentQueryFactKind get factKind =>
       AgentQueryFactKind.branchMunicipalityPeriodSales;
 
-  /// Bumped when storage moved from per-day buckets to one period-range bucket
-  /// so day-sliced `COUNT(DISTINCT)` payloads are never reused.
+  /// Older period facts may have lost the original row count before validation.
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   ConsolidationStorageMode get storageMode =>

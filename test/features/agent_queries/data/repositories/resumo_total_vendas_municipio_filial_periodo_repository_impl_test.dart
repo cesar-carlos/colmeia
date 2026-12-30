@@ -359,6 +359,43 @@ void main() {
     },
   );
 
+  const limit =
+      AgentQueriesBoundedResultMaxRows.resumoTotalVendasMunicipioFilialPeriodo;
+  for (final (reported, received) in [(12, 1), (1, 0), (limit, limit)]) {
+    test(
+      'should reject incomplete sales when receiving $received of $reported rows',
+      () async {
+        final rows = List<Map<String, dynamic>>.filled(received, {
+          'CodEmpresa': 1,
+          'CodFilial': 6,
+          'NomeFilial': 'Filial Centro',
+          'QtdVendas': 5,
+          'TotalVenda': 200.25,
+        });
+        when(() => agentQueriesRepository.executeSql(any())).thenAnswer(
+          (_) async =>
+              Success(AgentSqlExecutionResult(rows: rows, rowCount: reported)),
+        );
+
+        final result = await repository.load(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          filter: ResumoTotalVendasMunicipioFilialPeriodoFilter(
+            dataVendaInicio: DateTime.utc(2026),
+            dataVendaFim: DateTime.utc(2026, 12, 31),
+          ),
+        );
+
+        final failure = result.exceptionOrNull();
+        expect(failure, isA<UnknownFailure>());
+        expect(failure!.context['rowCount'], reported);
+        expect(failure.context['receivedRows'], received);
+        expect(failure.context['maxRows'], limit);
+        verify(() => agentQueriesRepository.executeSql(any())).called(1);
+      },
+    );
+  }
+
   test('maps sales rows even when branch municipality is missing', () async {
     when(
       () => agentQueriesRepository.executeSql(any()),
@@ -380,7 +417,7 @@ void main() {
               'TotalVenda': 200.25,
             },
           ],
-          rowCount: 12,
+          rowCount: 1,
         ),
       ),
     );
@@ -396,7 +433,7 @@ void main() {
 
     check(result.isSuccess()).isTrue();
     final loadedRows = result.getOrNull()!;
-    check(loadedRows.sourceRowCount).equals(12);
+    check(loadedRows.sourceRowCount).equals(1);
     final row = loadedRows.rows.single;
     check(row.nomeFilial).equals('Filial sem municipio');
     check(row.codMunicipioFilial).isNull();

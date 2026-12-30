@@ -101,19 +101,8 @@ abstract final class AgentSqlBridgeResponse {
       throw const FormatException('Bridge item missing "result" object');
     }
 
-    final rawRows = result['rows'];
-    final rows = <Map<String, dynamic>>[];
-    if (rawRows is List<dynamic>) {
-      for (final row in rawRows) {
-        if (row is Map<String, dynamic>) {
-          rows.add(row);
-        } else if (row is Map) {
-          rows.add(Map<String, dynamic>.from(row));
-        }
-      }
-    }
-
-    final rowCount = _readInt(result['row_count']) ?? rows.length;
+    final rows = _parseRows(result);
+    final rowCount = _readCount(result, 'row_count', rows.length);
     final executionId = result['execution_id']?.toString();
     final affectedRows = _readInt(result['affected_rows']);
     final pagination = _parsePagination(result['pagination']);
@@ -166,31 +155,64 @@ abstract final class AgentSqlBridgeResponse {
 
     return AgentSqlBatchExecutionResult(
       executionId: result['execution_id']?.toString(),
-      totalCommands: _readInt(result['total_commands']) ?? rawItems.length,
-      successfulCommands:
-          _readInt(result['successful_commands']) ?? derivedSuccessfulCommands,
-      failedCommands:
-          _readInt(result['failed_commands']) ?? derivedFailedCommands,
+      totalCommands: _readCount(result, 'total_commands', items.length),
+      successfulCommands: _readCount(
+        result,
+        'successful_commands',
+        derivedSuccessfulCommands,
+      ),
+      failedCommands: _readCount(
+        result,
+        'failed_commands',
+        derivedFailedCommands,
+      ),
       items: items,
     );
   }
 
+  static int _readCount(Map<String, dynamic> data, String key, int fallback) {
+    if (!data.containsKey(key)) return fallback;
+    final count = data[key];
+    if (count is! int || count < 0) {
+      throw FormatException('SQL "$key" must be a non-negative integer');
+    }
+    return count;
+  }
+
+  static Map<String, dynamic> _readObject(Object? value, String field) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map && value.keys.every((key) => key is String)) {
+      return Map<String, dynamic>.from(value);
+    }
+    throw FormatException('$field must be a JSON object');
+  }
+
+  static List<Map<String, dynamic>> _parseRows(
+    Map<String, dynamic> data, {
+    bool failed = false,
+  }) {
+    final raw = data['rows'];
+    if (raw == null && failed) return const [];
+    if (!data.containsKey('rows') &&
+        data['affected_rows'] is int &&
+        (data['row_count'] ?? 0) == 0) {
+      return const [];
+    }
+    if (raw is! List) {
+      throw const FormatException('SQL result requires a "rows" array');
+    }
+    return [
+      for (final row in raw) _readObject(row, 'SQL row'),
+    ];
+  }
+
   static AgentSqlBatchExecutionItem _parseBatchItem(Object? rawItem) {
-    if (rawItem is! Map) {
-      throw const FormatException('Batch item must be an object');
+    final item = _readObject(rawItem, 'Batch item');
+    final ok = item['ok'];
+    if (ok is! bool) {
+      throw const FormatException('Batch item requires a boolean "ok"');
     }
-    final item = Map<String, dynamic>.from(rawItem);
-    final rawRows = item['rows'];
-    final rows = <Map<String, dynamic>>[];
-    if (rawRows is List<dynamic>) {
-      for (final row in rawRows) {
-        if (row is Map<String, dynamic>) {
-          rows.add(row);
-        } else if (row is Map) {
-          rows.add(Map<String, dynamic>.from(row));
-        }
-      }
-    }
+    final rows = _parseRows(item, failed: !ok);
 
     final rawMetadata = item['column_metadata'];
     final metadata = <Map<String, dynamic>>[];
@@ -223,9 +245,9 @@ abstract final class AgentSqlBridgeResponse {
     }
     return AgentSqlBatchExecutionItem(
       index: index,
-      ok: item['ok'] == true,
+      ok: ok,
       rows: rows,
-      rowCount: _readInt(item['row_count']) ?? rows.length,
+      rowCount: _readCount(item, 'row_count', rows.length),
       affectedRows: _readInt(item['affected_rows']),
       error: errorMessage,
       errorPayload: errorPayload,

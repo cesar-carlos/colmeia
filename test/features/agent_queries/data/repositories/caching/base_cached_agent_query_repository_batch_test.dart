@@ -843,6 +843,60 @@ void main() {
     },
   );
 
+  for (final (successes, failures) in [(0, 1), (1, 1), (0, 0)]) {
+    test(
+      'should skip closed facts when a successful item reports $successes successes and $failures failures',
+      () async {
+        when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
+          (_) async => Success(
+            AgentSqlBatchExecutionResult(
+              totalCommands: 1,
+              successfulCommands: successes,
+              failedCommands: failures,
+              items: const [
+                AgentSqlBatchExecutionItem(
+                  index: 0,
+                  ok: true,
+                  rowCount: 1,
+                  rows: [
+                    {
+                      'codEmpresa': 1,
+                      'codFilial': 1,
+                      'dataVenda': '2026-06-01',
+                      'qtdVendas': 7,
+                      'valorTotalDiarioVenda': 7.0,
+                    },
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        final filter = ResumoTotalDiarioVendasFilter(
+          dataVendaInicio: DateTime(2026, 6),
+          dataVendaFim: DateTime(2026, 6),
+        );
+        final result = await cachingRepo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: filter,
+        );
+        expect(result.isError(), isTrue);
+        expect(
+          await cachingRepo.factsStore.readPayload(
+            storageKey: strategy.storageKey(
+              userId: 'u1',
+              agentId: 'a1',
+              bucketId: '2026-06-01',
+              rangeFilter: filter,
+            ),
+          ),
+          isNull,
+        );
+      },
+    );
+  }
+
   test('an incomplete batch item cannot become a closed daily fact', () async {
     when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
       (_) async => const Success(

@@ -104,6 +104,43 @@ void main() {
     );
   }
 
+  for (final counters in <String, Map<String, dynamic>>{
+    'inverted totals': {'successful_commands': 0, 'failed_commands': 1},
+    'incorrect successes': {'successful_commands': 0},
+    'incorrect failures': {'failed_commands': 1},
+    'fractional total': {'total_commands': 1.5},
+    'invalid successes': {'successful_commands': '1'},
+    'null failures': {'failed_commands': null},
+  }.entries) {
+    test('should return a format failure for batch ${counters.key}', () async {
+      when(() => remoteDataSource.postSqlExecuteBatch(any())).thenAnswer(
+        (_) async => {
+          'response': {
+            'success': true,
+            'item': {
+              'success': true,
+              'result': {
+                ...counters.value,
+                'items': [
+                  {'index': 0, 'ok': true, 'rows': <Object?>[]},
+                ],
+              },
+            },
+          },
+        },
+      );
+      final result = await repository.executeSqlBatch(
+        const AgentSqlExecuteBatchRequest(
+          agentId: 'agent-1',
+          clientToken: 'token-1',
+          commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT 1')],
+        ),
+      );
+      expect(result.exceptionOrNull(), isA<UnknownFailure>());
+      expect(result.exceptionOrNull()?.cause, isA<FormatException>());
+    });
+  }
+
   for (final indexes in <String, List<num?>>{
     'duplicate': [0, 0],
     'negative': [-1, 1],

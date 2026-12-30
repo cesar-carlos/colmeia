@@ -2,7 +2,6 @@ import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/data/agent_queries_bounded_result_max_rows.dart';
-import 'package:colmeia/features/agent_queries/data/agent_queries_warn_if_sql_rows_at_cap.dart';
 import 'package:colmeia/features/agent_queries/data/agent_sql_read_only_batch_options.dart';
 import 'package:colmeia/features/agent_queries/data/orchestration/agent_query_transport_policy.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_query_plan.dart';
@@ -108,14 +107,6 @@ final class SalesLiveMapBatchTargetRunner {
         salesFailure: mapped.salesFailure,
       );
     }
-
-    agentQueriesWarnIfSqlRowsAtCap(
-      operation: 'loadSalesLiveMapBatch',
-      agentId: target.agentId,
-      returnedRowCount: mapped.salesRows.length,
-      maxRows: AgentQueriesBoundedResultMaxRows
-          .resumoTotalVendasMunicipioFilialPeriodo,
-    );
 
     return SalesLiveMapBatchTargetResult(
       target: target,

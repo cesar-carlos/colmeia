@@ -40,6 +40,88 @@ void main() {
           );
     });
 
+    final closedPeriod = ResumoTotalVendasMunicipioFilialPeriodoFilter(
+      dataVendaInicio: DateTime(2026, 6),
+      dataVendaFim: DateTime(2026, 6, 2),
+    );
+
+    test(
+      'should fetch again when a delegate returned incomplete sales',
+      () async {
+        delegate.rows = AgentQueryLoadedRows(
+          rows: [_sampleRow()],
+          sourceRowCount: 12,
+        );
+        final first = await cachingRepo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: closedPeriod,
+        );
+        expect(first.exceptionOrNull(), isA<UnknownFailure>());
+
+        delegate.rows = AgentQueryLoadedRows(
+          rows: [_sampleRow(totalVenda: 42)],
+        );
+        final next = await cachingRepo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: closedPeriod,
+        );
+        expect(next.getOrThrow().rows.single.totalVenda, 42);
+        expect(delegate.loadCount, 2);
+      },
+    );
+
+    test(
+      'should keep the source count when merging fresh and cached rows',
+      () async {
+        delegate.rows = AgentQueryLoadedRows(
+          rows: [
+            _sampleRow(totalVenda: 15),
+            _sampleRow(totalVenda: 27),
+          ],
+        );
+        for (var i = 0; i < 2; i++) {
+          final result = await cachingRepo.load(
+            userId: 'u1',
+            agentId: 'a1',
+            filter: closedPeriod,
+          );
+          final loaded = result.getOrThrow();
+          expect(loaded.rows.single.totalVenda, 42);
+          expect(loaded.sourceRowCount, 2);
+        }
+        expect(delegate.loadCount, 1);
+      },
+    );
+
+    test(
+      'should reload when cached sales predate completeness checks',
+      () async {
+        await cachingRepo.factsStore.writePayload(
+          storageKey: strategy.storageKey(
+            userId: 'u1',
+            agentId: 'a1',
+            bucketId: periodBucketId(closedPeriod),
+            rangeFilter: closedPeriod,
+          ),
+          payload: strategy.encodePayload([_sampleRow()]),
+          schemaVersion: 2,
+        );
+        delegate.rows = AgentQueryLoadedRows(
+          rows: [_sampleRow(totalVenda: 42)],
+        );
+
+        final result = await cachingRepo.load(
+          userId: 'u1',
+          agentId: 'a1',
+          filter: closedPeriod,
+        );
+        expect(result.getOrThrow().rows.single.totalVenda, 42);
+        expect(delegate.loadCount, 1);
+      },
+    );
+
     test('rejects reversed dates before merging municipality rows', () async {
       final filter = ResumoTotalVendasMunicipioFilialPeriodoFilter(
         dataVendaInicio: DateTime(2026, 5),
