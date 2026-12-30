@@ -1,4 +1,5 @@
 import 'package:checks/checks.dart';
+import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_meta/domain/entities/agent_profile_snapshot.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_local_datasource.dart';
@@ -22,6 +23,8 @@ import 'package:colmeia/features/client_agents/domain/entities/sync_pending_agen
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+
+class _MockCacheStore extends Mock implements AppCacheStore {}
 
 class _MockClientAgentsLocalDataSource extends Mock
     implements ClientAgentsLocalDataSource {}
@@ -979,6 +982,35 @@ void main() {
     verifyNever(
       () => remote.fetchClientAccessStatus(token: any(named: 'token')),
     );
+  });
+
+  test('should keep the network failure when cached approved agents have an invalid shape', () async {
+    final store = _MockCacheStore();
+    final agents = ClientAgentsRepositoryImpl(
+      localDataSource: ClientAgentsLocalDataSource(store),
+      remoteDataSource: remote,
+    );
+    final offline = DioException(
+      requestOptions: RequestOptions(path: '/client/me/agents'),
+      type: DioExceptionType.connectionError,
+    );
+    when(() => remote.fetchApprovedAgents(query: any(named: 'query')))
+        .thenThrow(offline);
+    when(() => store.getString(any()))
+        .thenAnswer((_) async => '{"agents":"broken"}');
+
+    final result = await agents.loadApprovedAgents(
+      userId: 'user-1',
+      query: const PaginatedQuery(),
+    );
+
+    expect(result.exceptionOrNull(), isA<NetworkFailure>());
+    expect(result.exceptionOrNull()?.cause, same(offline));
+    expect(
+      result.exceptionOrNull()?.context['operation'],
+      'loadApprovedClientAgents',
+    );
+    verify(() => store.getString(any())).called(1);
   });
 
   test(

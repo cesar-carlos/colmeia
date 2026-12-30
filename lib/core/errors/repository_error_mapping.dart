@@ -1,35 +1,16 @@
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
+import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:dio/dio.dart';
 import 'package:result_dart/result_dart.dart';
 
-/// Reads a stale cache when the remote call fails. Receives the
-/// resolved [DioException] (or `null` for non-Dio errors) so the
-/// implementation can decide whether to fall back at all (e.g. skip
-/// the cache when the failure is 401/403 to avoid hiding a logout).
-///
-/// Returning `null` from the callback means "no usable cache, surface
-/// the failure".
+/// Reads a cached value after a remote failure. The cause is null for
+/// failures without an underlying [DioException].
 typedef CacheFallbackReader<T> = Future<T?> Function(DioException? cause);
 
-/// Wraps a remote call so every repository method follows the same
-/// `try → map → fallback` shape instead of repeating 3 catch blocks +
-/// fallback logic per method.
-///
-/// Flow:
-///
-/// 1. Awaits [action]; on success returns `Success(action())`.
-/// 2. On error, if [cacheFallback] is provided, asks it for a cached
-///    value. The fallback may inspect the underlying [DioException]
-///    (or receive `null` for non-Dio errors) and choose to skip itself
-///    — e.g. for HTTP 401/403 it usually returns `null` so the user
-///    sees a clear "session expired" instead of stale data.
-/// 3. If no fallback yields a value, maps the error to [AppFailure]
-///    using [mapToAppFailure] with the supplied [fallbackMessage] /
-///    [fallbackUserMessage] / [context].
-///
-/// The handler always returns `AppResult<T>` so callers do not need
-/// to declare the type argument twice.
+/// Returns the remote value or a usable cached value. Session and permission
+/// failures always bypass the cache. A missing or unreadable fallback preserves
+/// the original failure, including its retry information and caller context.
 Future<AppResult<T>> withRepositoryErrorMapping<T extends Object>({
   required Future<T> Function() action,
   required String fallbackMessage,
@@ -40,33 +21,28 @@ Future<AppResult<T>> withRepositoryErrorMapping<T extends Object>({
   try {
     final value = await action();
     return Success<T, AppFailure>(value);
-  } on DioException catch (error, stackTrace) {
-    if (cacheFallback != null && !isDioUnauthorizedOrForbidden(error)) {
-      final cached = await cacheFallback(error);
-      if (cached != null) {
-        return Success<T, AppFailure>(cached);
-      }
-    }
-    return Failure<T, AppFailure>(
-      mapToAppFailure(
-        error,
-        stackTrace: stackTrace,
-        fallbackMessage: fallbackMessage,
-        fallbackUserMessage: fallbackUserMessage,
-        context: context,
-      ),
-    );
   } on Object catch (error, stackTrace) {
-    // Defensive: if the underlying network layer ever rewraps a Dio
-    // 401/403 inside another exception type, treat it the same as the
-    // direct DioException case so we never accidentally serve stale
-    // cache after a session lost auth.
     final dioCause = _resolveDioCause(error);
     if (cacheFallback != null &&
+        error is! SessionFailure &&
+        error is! AuthorizationFailure &&
         (dioCause == null || !isDioUnauthorizedOrForbidden(dioCause))) {
-      final cached = await cacheFallback(dioCause);
-      if (cached != null) {
-        return Success<T, AppFailure>(cached);
+      try {
+        final cached = await cacheFallback(dioCause);
+        if (cached != null) {
+          return Success<T, AppFailure>(cached);
+        }
+      } on Object catch (cacheError, cacheStack) {
+        // Keep the primary failure and retry metadata. Decoder errors may
+        // include private cached values, so log only the type and operation.
+        AppLogger.warning(
+          'Repository cache fallback failed',
+          context: {
+            'operation': ?context['operation'],
+            'errorType': cacheError.runtimeType.toString(),
+          },
+          stackTrace: cacheStack,
+        );
       }
     }
     return Failure<T, AppFailure>(

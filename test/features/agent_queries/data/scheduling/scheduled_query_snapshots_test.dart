@@ -625,6 +625,204 @@ void main() {
     );
   });
 
+  group('overlapping schedules', () {
+    const batch = AgentSqlExecuteBatchRequest(
+      agentId: 'agent',
+      requestingUserId: 'user',
+      commands: [AgentSqlExecuteBatchCommand(sql: 'SELECT value FROM report')],
+    );
+    final singleKey = AgentQueriesRequestKey.build(request);
+    final batchKey = AgentQueriesRequestKey.buildBatch(batch);
+    final capturedAt = DateTime.now();
+
+    CacheRefreshRecord candidate(
+      String id, {
+      required int minutesAgo,
+      bool inline = false,
+      bool complete = true,
+      bool corrupt = false,
+      int rowCount = 1,
+      Duration interval = const Duration(hours: 2),
+      CacheRefreshStatus status = CacheRefreshStatus.waiting,
+    }) {
+      final job = CacheRefreshSchedule(
+        id: id,
+        userId: 'user',
+        agentId: 'agent',
+        reportId: 'report',
+        interval: interval,
+      );
+      final period = job.resolvePeriod(capturedAt);
+      final state = CacheRefreshState(
+        status: status,
+        lastSuccess: capturedAt.toUtc().subtract(Duration(minutes: minutesAgo)),
+      );
+      final rows = [
+        if (corrupt) 'invalid row' else {'value': id},
+      ];
+      final payload = CacheRefreshRecord(
+        schedule: job,
+        revision: 'r-$id',
+        snapshotId: 's-$id',
+        state: state,
+        snapshot: {
+          'complete': complete,
+          'periodStart': period.start.toIso8601String(),
+          'periodEnd': period.end.toIso8601String(),
+          'data': {
+            'queries': {
+              singleKey: {'kind': 'sql', 'rows': rows, 'rowCount': rowCount},
+              batchKey: {
+                'kind': 'batch',
+                'items': [
+                  {
+                    'index': 0,
+                    'rows': rows,
+                    'rowCount': rowCount,
+                    'columns': <Object?>[],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      );
+      final metadata = CacheRefreshRecord(
+        schedule: job,
+        revision: payload.revision,
+        snapshotId: payload.snapshotId,
+        state: state,
+        queryKeys: [singleKey, batchKey],
+      );
+      when(() => store.read('user', id)).thenAnswer((_) async => payload);
+      when(() => store.read('user', id, includeSnapshot: false))
+          .thenAnswer((_) async => metadata);
+      return inline ? payload : metadata;
+    }
+
+    Future<Object?> readSingle() async =>
+        (await repository.executeSql(request))
+            .getOrThrow()
+            .rows
+            .single['value'];
+    Future<Object?> readBatch() async =>
+        (await repository.executeSqlBatch(batch))
+            .getOrThrow()
+            .items
+            .single
+            .rows
+            .single['value'];
+
+    for (final inline in [false, true]) {
+      test(
+        'should choose the latest successful single and batch results (inline: $inline)',
+        () async {
+          final older = candidate('a', minutesAgo: 32, inline: inline);
+          final newest = candidate('b', minutesAgo: 1, inline: inline);
+          final other = candidate('c', minutesAgo: 14, inline: inline);
+          when(() => store.list('user'))
+              .thenAnswer((_) async => [older, newest, other]);
+
+          expect(await readSingle(), 'b');
+          expect(await readBatch(), 'b');
+          verify(() => store.list('user')).called(1);
+          verifyNever(() => store.read('user', 'a'));
+          verifyNever(() => store.read('user', 'c'));
+          verify(() => store.read('user', 'b', includeSnapshot: false))
+              .called(2);
+          verify(() => presence.reconcile('user', 'agent')).called(2);
+          verifyZeroInteractions(queries);
+        },
+      );
+    }
+
+    test('should skip malformed rows in a more recent snapshot', () async {
+      final records = [
+        candidate('damaged', minutesAgo: 1, corrupt: true),
+        candidate('intact', minutesAgo: 2),
+      ];
+      when(() => store.list('user')).thenAnswer((_) async => records);
+      expect(await readSingle(), 'intact');
+      expect(await readBatch(), 'intact');
+      verifyZeroInteractions(queries);
+    });
+
+    test(
+      'should resolve tied timestamps consistently regardless of store order',
+      () async {
+        final b = candidate('b', minutesAgo: 1);
+        final a = candidate('a', minutesAgo: 1);
+        when(() => store.list('user')).thenAnswer((_) async => [b, a]);
+        expect(await readSingle(), 'a');
+        when(() => store.queryIndexRevision('user'))
+            .thenAnswer((_) async => 'next');
+        when(() => store.list('user')).thenAnswer((_) async => [a, b]);
+        expect(await readSingle(), 'a');
+        verifyZeroInteractions(queries);
+      },
+    );
+
+    test('should skip newer unavailable, incomplete, expired or inconsistent results', () async {
+      final records = [
+        candidate(
+          'unavailable',
+          minutesAgo: 1,
+          status: CacheRefreshStatus.accessUnavailable,
+        ),
+        candidate('incomplete', minutesAgo: 2, complete: false),
+        candidate('inconsistent', minutesAgo: 3, rowCount: 2),
+        candidate(
+          'expired',
+          minutesAgo: 16,
+          interval: const Duration(minutes: 15),
+        ),
+        candidate('usable', minutesAgo: 17),
+      ];
+      when(() => store.list('user')).thenAnswer((_) async => records);
+
+      expect(await readSingle(), 'usable');
+      expect(await readBatch(), 'usable');
+      verifyNever(() => store.read('user', 'expired'));
+      verifyNever(() => store.read('user', 'unavailable'));
+      verifyZeroInteractions(queries);
+    });
+
+    test(
+      'should update the preferred schedule when the shared revision changes',
+      () async {
+        var revision = '1';
+        final earlier = candidate('old', minutesAgo: 38);
+        final newer = candidate('new', minutesAgo: 15);
+        final records = [earlier, newer];
+        when(() => store.queryIndexRevision('user'))
+            .thenAnswer((_) async => revision);
+        when(() => store.list('user')).thenAnswer((_) async => records);
+        expect(await readSingle(), 'new');
+
+        records[0] = candidate('old', minutesAgo: 1);
+        revision = '2';
+        expect(await readSingle(), 'old');
+        verify(() => store.list('user')).called(2);
+        verifyZeroInteractions(queries);
+      },
+    );
+
+    test(
+      'should stop when the latest generation is revoked during authorization',
+      () async {
+        final older = candidate('old', minutesAgo: 10);
+        final newer = candidate('new', minutesAgo: 1);
+        when(() => store.list('user')).thenAnswer((_) async => [older, newer]);
+        when(() => store.read('user', 'new', includeSnapshot: false))
+            .thenAnswer((_) async => null);
+
+        expect(await readSingle(), 12);
+        verifyNever(() => store.read('user', 'old'));
+        verify(() => queries.executeSql(request)).called(1);
+      },
+    );
+  });
+
   group('scheduled query index', () {
     test(
       'ten identical requests list once but recheck each authorization',

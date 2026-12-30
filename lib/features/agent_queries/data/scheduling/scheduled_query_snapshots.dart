@@ -84,6 +84,18 @@ class ScheduledQueryCapture {
   }
 }
 
+/// Reject the whole entry on a malformed row. Filtering it out would make
+/// the saved totals unreliable.
+List<Map<String, dynamic>>? _copySnapshotMaps(Object? source) {
+  if (source is! List) return null;
+  final result = <Map<String, dynamic>>[];
+  for (final value in source) {
+    if (value is! Map<String, dynamic>) return null;
+    result.add(Map<String, dynamic>.of(value));
+  }
+  return result;
+}
+
 /// Only complete, individually bounded SQL responses can form a larger range.
 final class ScheduledRangeResult extends AgentSqlExecutionResult {
   ScheduledRangeResult._({required super.rows, required super.rowCount});
@@ -112,9 +124,8 @@ final class ScheduledRangeResult extends AgentSqlExecutionResult {
     } else if (limit != null && count >= limit) {
       return null;
     }
-    final decoded = rows
-        .map((r) => Map<String, dynamic>.from(r as Map))
-        .toList();
+    final decoded = _copySnapshotMaps(rows);
+    if (decoded == null) return null;
     return counts == null
         ? AgentSqlExecutionResult(rows: decoded, rowCount: count)
         : ScheduledRangeResult._(rows: decoded, rowCount: count);
@@ -160,7 +171,11 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     final index = <(String, String), List<CacheRefreshRecord>>{};
     for (final record in await _store.list(user)) {
       final schedule = record.schedule;
-      if (!schedule.enabled || schedule.userId != user) continue;
+      if (!schedule.enabled ||
+          schedule.userId != user ||
+          record.state.lastSuccess == null) {
+        continue;
+      }
       final data = record.snapshot?['data'];
       final queries = data is Map ? data['queries'] : null;
       final keys = queries is Map
@@ -169,6 +184,15 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
       for (final key in keys) {
         (index[(schedule.agentId, key)] ??= []).add(record);
       }
+    }
+    // Sort only collisions, once per index revision. A job's registration
+    // order and most recent attempt do not indicate when its data was saved.
+    for (final candidates in index.values) {
+      if (candidates.length < 2) continue;
+      candidates.sort((a, b) {
+        final newest = b.state.lastSuccess!.compareTo(a.state.lastSuccess!);
+        return newest != 0 ? newest : a.schedule.id.compareTo(b.schedule.id);
+      });
     }
     return index;
   }
@@ -194,9 +218,7 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     required T? Function(Map<String, dynamic>) decode,
   }) async {
     try {
-      final entry = await _read(user, agent, key);
-      if (entry == null || entry['kind'] != kind) return null;
-      final value = decode(entry);
+      final value = await _read(user, agent, key, kind, decode);
       return value == null ? null : Success(value);
     } on Object catch (error, stackTrace) {
       return Failure(
@@ -209,10 +231,12 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
     }
   }
 
-  Future<Map<String, dynamic>?> _read(
+  Future<T?> _read<T extends Object>(
     String? user,
     String agent,
     String key,
+    String kind,
+    T? Function(Map<String, dynamic>) decode,
   ) async {
     if (user == null || !_online()) return null;
     final records = (await _queryIndex(user))[(agent, key)];
@@ -233,7 +257,7 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
       final data = snapshot['data'];
       if (data is! Map || data['queries'] is! Map) continue;
       final entry = (data['queries'] as Map)[key];
-      if (entry is! Map) continue;
+      if (entry is! Map<String, dynamic> || entry['kind'] != kind) continue;
       if (await _presence.reconcile(user, agent) !=
           RefreshAgentAvailability.online) {
         return null;
@@ -251,7 +275,8 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
           !_online()) {
         return null;
       }
-      return Map<String, dynamic>.from(entry);
+      final value = decode(entry);
+      if (value != null) return value;
     }
     return null;
   }
@@ -313,21 +338,30 @@ class ScheduledQuerySnapshots implements AgentQueriesRepository {
         key: key,
         kind: 'batch',
         decode: (saved) {
-          final items = (saved['items'] as List).map((e) {
-            final m = e as Map;
-            final index = m['index'];
-            return AgentSqlBatchExecutionItem(
-              index: index is int ? index : -1,
-              ok: true,
-              rows: (m['rows'] as List)
-                  .map((r) => Map<String, dynamic>.from(r as Map))
-                  .toList(),
-              rowCount: m['rowCount'] as int,
-              columnMetadata: (m['columns'] as List)
-                  .map((r) => Map<String, dynamic>.from(r as Map))
-                  .toList(),
+          final savedItems = saved['items'];
+          if (savedItems is! List ||
+              savedItems.length != request.commands.length) {
+            return null;
+          }
+          final items = <AgentSqlBatchExecutionItem>[];
+          for (final item in savedItems) {
+            if (item is! Map) return null;
+            final index = item['index'];
+            final count = item['rowCount'];
+            if (index is! int || count is! int) return null;
+            final rows = _copySnapshotMaps(item['rows']);
+            final columns = _copySnapshotMaps(item['columns']);
+            if (rows == null || columns == null) return null;
+            items.add(
+              AgentSqlBatchExecutionItem(
+                index: index,
+                ok: true,
+                rows: rows,
+                rowCount: count,
+                columnMetadata: columns,
+              ),
             );
-          }).toList();
+          }
           final batch = AgentSqlBatchExecutionResult(
             items: items,
             totalCommands: items.length,

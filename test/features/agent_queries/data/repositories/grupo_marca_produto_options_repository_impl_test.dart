@@ -4,6 +4,7 @@ import 'package:colmeia/features/agent_queries/data/queries/grupo_produto_option
 import 'package:colmeia/features/agent_queries/data/queries/marca_produto_options_sql.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/grupo_marca_produto_options_repository_impl.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_bridge_limits.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
@@ -133,6 +134,62 @@ void main() {
       check(identical(capturedCancelScope, cancelScope)).isTrue();
     },
   );
+
+  for (final (bridgeMs, sqlMs) in [
+    (1, 1),
+    (3000, 3000),
+    (5000, 5000),
+    (120000, 108000),
+    (
+      AgentSqlBridgeLimits.bridgeTimeoutMsMax,
+      AgentSqlBridgeLimits.sqlTimeoutMsMax,
+    ),
+  ]) {
+    test(
+      'should keep SQL within the bridge budget when it is $bridgeMs ms',
+      () async {
+        const failure = NetworkFailure(message: 'offline');
+        when(() => agentQueriesRepository.executeSqlBatch(any()))
+            .thenAnswer((_) async => const Failure(failure));
+
+        final result = await repository.loadGrupoAndMarcaOptions(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          bridgeTimeoutMs: bridgeMs,
+        );
+
+        expect(result.exceptionOrNull(), same(failure));
+        final request =
+            verify(
+                  () => agentQueriesRepository.executeSqlBatch(captureAny()),
+                ).captured.single
+                as AgentSqlExecuteBatchRequest;
+        expect(request.bridgeTimeoutMs, bridgeMs);
+        expect(request.options?.sqlTimeoutMs, sqlMs);
+        expect(request.validationError(), isNull);
+      },
+    );
+  }
+
+  for (final timeout in [-1, 0, AgentSqlBridgeLimits.bridgeTimeoutMsMax + 1]) {
+    test(
+      'should reject an invalid bridge timeout of $timeout ms before SQL',
+      () async {
+        final result = await repository.loadGrupoAndMarcaOptions(
+          userId: 'user-1',
+          agentId: 'agent-1',
+          bridgeTimeoutMs: timeout,
+        );
+
+        expect(result.exceptionOrNull(), isA<ValidationFailure>());
+        expect(
+          result.exceptionOrNull()?.context['operation'],
+          'loadGrupoMarcaProdutoOptionsBatch',
+        );
+        verifyZeroInteractions(agentQueriesRepository);
+      },
+    );
+  }
 
   test('returns validation failure when page is invalid', () async {
     final result = await repository.loadGrupoAndMarcaOptions(

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:colmeia/core/config/app_environment.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
@@ -10,6 +12,7 @@ import 'package:colmeia/features/agent_queries/data/queries/grupo_produto_option
 import 'package:colmeia/features/agent_queries/data/queries/marca_produto_options_sql.dart';
 import 'package:colmeia/features/agent_queries/data/repositories/agent_sql_repository_execution.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_bridge_limits.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_batch_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/grupo_marca_produto_options_batch.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/grupo_produto_option.dart';
@@ -81,9 +84,22 @@ class GrupoMarcaProdutoOptionsRepositoryImpl
     );
     final effectiveBridgeMs =
         bridgeTimeoutMs ?? AppEnvironment.agentSqlBridgeTimeoutMs;
+    if (effectiveBridgeMs < 1 ||
+        effectiveBridgeMs > AgentSqlBridgeLimits.bridgeTimeoutMsMax) {
+      return AgentSqlRepositoryExecution.invalidFilters<
+        GrupoMarcaProdutoOptionsBatch
+      >(
+        message:
+            'bridgeTimeoutMs must be between 1 and '
+            '${AgentSqlBridgeLimits.bridgeTimeoutMsMax}',
+        operation: _batchOperation,
+        agentId: agentId.trim(),
+      );
+    }
+    // The usual five-second floor cannot exceed a shorter bridge budget.
     final effectiveSqlMs = (effectiveBridgeMs * 0.9).round().clamp(
-      _minSqlTimeoutMs,
-      effectiveBridgeMs,
+      math.min<int>(_minSqlTimeoutMs, effectiveBridgeMs),
+      AgentSqlBridgeLimits.sqlTimeoutMsMax,
     );
 
     final request = AgentSqlExecuteBatchRequest(

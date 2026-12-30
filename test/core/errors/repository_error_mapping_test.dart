@@ -67,6 +67,93 @@ void main() {
       },
     );
 
+    for (final wrapped in [false, true]) {
+      test(
+        'should preserve the remote failure when cache decoding throws (wrapped: $wrapped)',
+        () async {
+          final request = RequestOptions(path: '/agents');
+          final remote = DioException(
+            requestOptions: request,
+            response: Response<dynamic>(
+              requestOptions: request,
+              statusCode: 503,
+            ),
+            type: DioExceptionType.badResponse,
+          );
+          final error = wrapped
+              ? NetworkFailure(
+                  message: 'temporarily offline',
+                  cause: remote,
+                  retryAfter: const Duration(seconds: 27),
+                  context: const {'source': 'hub'},
+                )
+              : remote;
+          DioException? observed;
+          final result = await withRepositoryErrorMapping<int>(
+            action: () async => throw error,
+            cacheFallback: (cause) async {
+              observed = cause;
+              final cache = <String, dynamic>{'count': 'bad'};
+              return cache['count'] as int;
+            },
+            fallbackMessage: 'load failed',
+            fallbackUserMessage: 'Sem dados.',
+            context: const {'operation': 'loadAgents'},
+          );
+
+          expect(observed, same(remote));
+          final failure = result.exceptionOrNull()! as NetworkFailure;
+          expect(failure.cause, same(remote));
+          expect(failure.context['operation'], 'loadAgents');
+          if (wrapped) {
+            expect(failure.retryAfter, const Duration(seconds: 27));
+            expect(failure.context['source'], 'hub');
+          } else {
+            expect(failure.context['httpStatusCode'], 503);
+            expect(failure.stackTrace, isNotNull);
+          }
+        },
+      );
+    }
+
+    test(
+      'should retain a non-Dio error when a fallback throws synchronously',
+      () async {
+        final error = StateError('remote failure');
+        final result = await withRepositoryErrorMapping<int>(
+          action: () async => throw error,
+          cacheFallback: (_) => throw const FormatException('corrupt cache'),
+          fallbackMessage: 'load failed',
+          fallbackUserMessage: 'Sem dados.',
+          context: const {'operation': 'loadAgents'},
+        );
+        expect(result.exceptionOrNull(), isA<UnknownFailure>());
+        expect(result.exceptionOrNull()?.cause, same(error));
+        expect(result.exceptionOrNull()?.message, 'load failed');
+      },
+    );
+
+    for (final failure in const [
+      SessionFailure(message: 'expired'),
+      AuthorizationFailure(message: 'forbidden'),
+    ]) {
+      test(
+        'should skip stale data when given a ${failure.runtimeType} without a Dio cause',
+        () async {
+          var reads = 0;
+          final result = await withRepositoryErrorMapping<int>(
+            action: () async => throw failure,
+            cacheFallback: (_) async => ++reads,
+            fallbackMessage: 'load failed',
+            fallbackUserMessage: 'Sem dados.',
+            context: const {},
+          );
+          expect(reads, 0);
+          expect(result.exceptionOrNull(), same(failure));
+        },
+      );
+    }
+
     test(
       'does NOT consult cache when remote fails with HTTP 401',
       () async {
