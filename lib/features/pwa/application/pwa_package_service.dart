@@ -61,15 +61,78 @@ class PwaPackageService {
 
   Future<List<String>> selectedAgents(String user) async {
     final raw = await _cache.getString(_selectionKey(user));
+    return _decodeSelection(raw) ?? <String>[];
+  }
+
+  List<String>? _decodeSelection(String? raw) {
     if (raw == null) return <String>[];
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List || decoded.any((value) => value is! String)) {
-        return <String>[];
+        return null;
       }
       return decoded.cast<String>();
     } on FormatException {
-      return <String>[];
+      return null;
+    }
+  }
+
+  Future<({String? raw, List<String> agents})> _selectionForUpdate(
+    String key,
+  ) async {
+    final cache = _cache;
+    final raw = cache is CheckedAppCacheStore
+        ? await cache.getStringOrThrow(key)
+        : await cache.getString(key);
+    final selected = _decodeSelection(raw);
+    if (selected == null) {
+      throw const OfflinePackageException(
+        OfflinePackageIssue.storageUnavailable,
+      );
+    }
+    return (raw: raw, agents: selected);
+  }
+
+  Future<void> _selectPublished(
+    String user,
+    String agent,
+    void Function() checkCancelled,
+  ) => _selection(user, () async {
+    checkCancelled();
+    final key = _selectionKey(user);
+    final (raw: previous, agents: selected) = await _selectionForUpdate(key);
+    checkCancelled();
+    if (selected.contains(agent)) return;
+
+    final value = jsonEncode({...selected, agent}.toList()..sort());
+    var confirmed = false;
+    try {
+      await _writeSelection(key, value);
+      confirmed = true;
+      checkCancelled();
+    } on Object {
+      // Undo only our insertion, while the user's selection lock is held.
+      if (confirmed || await _cache.getString(key) == value) {
+        if (previous == null) {
+          await _cache.removeString(key);
+        } else {
+          await _writeSelection(key, previous);
+        }
+      }
+      rethrow;
+    }
+  });
+
+  Future<void> _writeSelection(String key, String value) async {
+    final cache = _cache;
+    if (cache is CheckedAppCacheStore) {
+      return cache.putStringOrThrow(key: key, value: value);
+    }
+    await cache.putString(key: key, value: value);
+    if (await cache.getString(key) != value) {
+      throw const OfflinePackageException(
+        OfflinePackageIssue.storageUnavailable,
+      );
     }
   }
 
@@ -107,10 +170,14 @@ class PwaPackageService {
       var published = false;
       final scope = cancelScope ?? AgentQueriesCancelScope();
       final agentPurge = _agentPurges[agent] ?? 0;
-      bool cancelled() =>
-          generation != _generation ||
-          scope.isCancelled ||
-          agentGeneration != (_agentGeneration[agent] ?? 0);
+      void checkCancelled() {
+        if (generation != _generation ||
+            scope.isCancelled ||
+            agentGeneration != (_agentGeneration[agent] ?? 0)) {
+          throw const OfflinePackageException(OfflinePackageIssue.cancelled);
+        }
+      }
+
       bool purged() =>
           purgeGeneration != _purgeGeneration ||
           agentPurge != (_agentPurges[agent] ?? 0);
@@ -119,9 +186,7 @@ class PwaPackageService {
         if (await _cache.getString(removalKey) != removalVersion) {
           throw const OfflinePackageException(OfflinePackageIssue.cancelled);
         }
-        if (cancelled()) {
-          throw const OfflinePackageException(OfflinePackageIssue.cancelled);
-        }
+        checkCancelled();
         if (ifStale) {
           final current = await read(user, agent);
           if (current != null &&
@@ -132,9 +197,7 @@ class PwaPackageService {
         }
         onProgress?.call(OfflineDownloadStage.authorizing);
         var authorization = await _authorization.authorize(agent);
-        if (cancelled()) {
-          throw const OfflinePackageException(OfflinePackageIssue.cancelled);
-        }
+        checkCancelled();
         if (!authorization.permits(user, agent, _clock().toUtc())) {
           throw const OfflinePackageException(
             OfflinePackageIssue.authorizationExpired,
@@ -145,43 +208,19 @@ class PwaPackageService {
         final start = DateTime(end.year, end.month, end.day - 29);
         onProgress?.call(OfflineDownloadStage.downloading);
         final datasets = await _loader(user, agent, start, end, scope);
-        if (cancelled()) {
-          throw const OfflinePackageException(OfflinePackageIssue.cancelled);
-        }
+        checkCancelled();
         onProgress?.call(OfflineDownloadStage.revalidating);
         authorization = await _authorization.authorize(agent);
-        if (cancelled()) {
-          throw const OfflinePackageException(OfflinePackageIssue.cancelled);
-        }
+        checkCancelled();
         if (!authorization.permits(user, agent, _clock().toUtc())) {
           throw const OfflinePackageException(
             OfflinePackageIssue.authorizationExpired,
           );
         }
-        await _selection(user, () async {
-          if (cancelled()) {
-            throw const OfflinePackageException(OfflinePackageIssue.cancelled);
-          }
-          final selected = (await selectedAgents(user)).toSet()..add(agent);
-          onProgress?.call(OfflineDownloadStage.saving);
-          final selectedValue = jsonEncode(selected.toList()..sort());
-          await _cache.putString(
-            key: _selectionKey(user),
-            value: selectedValue,
-          );
-          if (await _cache.getString(_selectionKey(user)) != selectedValue) {
-            throw const OfflinePackageException(
-              OfflinePackageIssue.storageUnavailable,
-            );
-          }
-        });
-        if (cancelled()) {
-          throw const OfflinePackageException(OfflinePackageIssue.cancelled);
-        }
+        onProgress?.call(OfflineDownloadStage.saving);
+        checkCancelled();
         final previous = await store.read(user, agent, _clock());
-        if (cancelled()) {
-          throw const OfflinePackageException(OfflinePackageIssue.cancelled);
-        }
+        checkCancelled();
         await store.publish(
           OfflinePackage(
             authorization: authorization,
@@ -192,7 +231,9 @@ class PwaPackageService {
             datasets: datasets,
           ),
         );
-        if (cancelled()) {
+        try {
+          await _selectPublished(user, agent, checkCancelled);
+        } on Object catch (error, stackTrace) {
           if (previous != null && !purged()) {
             await store.publish(previous);
             if (purged()) {
@@ -201,13 +242,29 @@ class PwaPackageService {
           } else {
             await store.remove(user, agent);
           }
-          throw const OfflinePackageException(OfflinePackageIssue.cancelled);
+          if (error is OfflinePackageException) rethrow;
+          AppLogger.warning(
+            'Unable to save offline store selection',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          throw const OfflinePackageException(
+            OfflinePackageIssue.storageUnavailable,
+          );
         }
         published = true;
       } on AuthorizationFailure {
         _agentPurges[agent] = (_agentPurges[agent] ?? 0) + 1;
         cancel(agentId: agent);
-        await store.remove(user, agent);
+        try {
+          await _removeLocked(user, agent);
+        } on Object catch (error, stackTrace) {
+          AppLogger.warning(
+            'Unable to finish removing a revoked offline package',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
         rethrow;
       } on SessionFailure {
         await clearUser(user);
@@ -230,19 +287,21 @@ class PwaPackageService {
   Future<void> remove(String user, String agent) async {
     _agentPurges[agent] = (_agentPurges[agent] ?? 0) + 1;
     cancel(agentId: agent);
-    await _agentLock(user, agent, () async {
-      await _cache.putString(
-        key: _removalKey(user, agent),
-        value: const Uuid().v4(),
-      );
-      await _selection(user, () async {
-        await store.remove(user, agent);
-        final selected = (await selectedAgents(user))..remove(agent);
-        await _cache.putString(
-          key: _selectionKey(user),
-          value: jsonEncode(selected),
-        );
-      });
+    await _agentLock(user, agent, () => _removeLocked(user, agent));
+  }
+
+  Future<void> _removeLocked(String user, String agent) async {
+    await store.remove(user, agent);
+    await _cache.putString(
+      key: _removalKey(user, agent),
+      value: const Uuid().v4(),
+    );
+    await _selection(user, () async {
+      final key = _selectionKey(user);
+      final selected = (await _selectionForUpdate(key)).agents;
+      if (!selected.contains(agent)) return;
+      selected.removeWhere((id) => id == agent);
+      await _writeSelection(key, jsonEncode(selected));
     });
   }
 
@@ -265,6 +324,6 @@ class PwaPackageService {
   Future<void> clearUser(String user) async {
     invalidateSession();
     await store.clearUser(user);
-    await _cache.removeString(_selectionKey(user));
+    await _selection(user, () => _cache.removeString(_selectionKey(user)));
   }
 }

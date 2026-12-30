@@ -17,17 +17,38 @@ class _Platform extends Mock implements PwaPlatform {}
 
 class _Authorization extends Mock implements OfflineAuthorizationGateway {}
 
+class _CheckedCache extends _Cache implements CheckedAppCacheStore {
+  bool failRead = false;
+  bool failWrite = false;
+
+  @override
+  Future<String?> getStringOrThrow(String key) async {
+    if (failRead) throw StateError('Selection read failed');
+    return data[key];
+  }
+
+  @override
+  Future<void> putStringOrThrow({
+    required String key,
+    required String value,
+  }) async {
+    if (failWrite) throw StateError('Selection write failed');
+    data[key] = value;
+  }
+}
+
 class _Cache implements AppCacheStore {
   final data = <String, String>{};
   bool quota = false;
   bool discardWrites = false;
+  String? discardKey;
   void Function(String key)? afterWrite;
   @override
   Future<String?> getString(String key) async => data[key];
   @override
   Future<void> putString({required String key, required String value}) async {
     if (quota) throw StateError('QuotaExceededError');
-    if (discardWrites) return;
+    if (discardWrites || key == discardKey) return;
     data[key] = value;
     afterWrite?.call(key);
   }
@@ -58,12 +79,13 @@ class _Cache implements AppCacheStore {
 
 void main() {
   final now = DateTime.utc(2026, 10, 26, 12);
-  OfflineAuthorization grant({int hours = 24}) => OfflineAuthorization(
-    userId: 'user',
-    agentIds: {'agent'},
-    issuedAt: now,
-    expiresAt: now.add(Duration(hours: hours)),
-  );
+  OfflineAuthorization grant({int hours = 24, String agent = 'agent'}) =>
+      OfflineAuthorization(
+        userId: 'user',
+        agentIds: {agent},
+        issuedAt: now,
+        expiresAt: now.add(Duration(hours: hours)),
+      );
   test(
     'authorization expires at the absolute boundary and isolates identities',
     () {
@@ -115,6 +137,209 @@ void main() {
       clock: () => now,
     );
   });
+  group('offline selection', () {
+    const packageKey = 'pwa/package/user/agent';
+    const selectionKey = 'pwa/selected/user';
+    Matcher issue(OfflinePackageIssue expected) => throwsA(
+      isA<OfflinePackageException>().having(
+        (error) => error.issue,
+        'issue',
+        expected,
+      ),
+    );
+
+    Future<void> saveOtherStore() async {
+      when(() => authorization.authorize('other'))
+          .thenAnswer((_) async => grant(agent: 'other'));
+      await service.synchronize('user', 'other');
+    }
+
+    test(
+      'a failed first publication leaves no automatic refresh entry',
+      () async {
+        await saveOtherStore();
+        cache.discardKey = packageKey;
+
+        await expectLater(
+          service.synchronize('user', 'agent'),
+          issue(OfflinePackageIssue.storageUnavailable),
+        );
+
+        expect(await service.selectedAgents('user'), ['other']);
+        expect(await service.read('user', 'agent'), isNull);
+        expect(await service.read('user', 'other'), isNotNull);
+        cache.discardKey = null;
+        await service.synchronize('user', 'agent');
+        expect(await service.selectedAgents('user'), ['agent', 'other']);
+      },
+    );
+
+    test('a store is only selected after its package is saved', () async {
+      bool? savedWhenSelected;
+      cache.afterWrite = (key) {
+        if (key == selectionKey) {
+          savedWhenSelected = cache.data.containsKey(packageKey);
+        }
+      };
+
+      await service.synchronize('user', 'agent');
+
+      expect(savedWhenSelected, isTrue);
+    });
+
+    test(
+      'revocation removes only the affected store from automatic refresh',
+      () async {
+        await saveOtherStore();
+        await service.synchronize('user', 'agent');
+        when(() => authorization.authorize('agent')).thenThrow(
+          const AuthorizationFailure(
+            message: 'revoked',
+            userMessage: 'revoked',
+          ),
+        );
+
+        await expectLater(
+          service.synchronize('user', 'agent'),
+          throwsA(isA<AuthorizationFailure>()),
+        );
+
+        expect(await service.read('user', 'agent'), isNull);
+        expect(await service.selectedAgents('user'), ['other']);
+        expect(await service.read('user', 'other'), isNotNull);
+      },
+    );
+
+    test(
+      'manual removal keeps other selections and permits a new download',
+      () async {
+        await saveOtherStore();
+        await service.synchronize('user', 'agent');
+
+        await service.remove('user', 'agent');
+
+        expect(await service.read('user', 'agent'), isNull);
+        expect(await service.selectedAgents('user'), ['other']);
+        await service.synchronize('user', 'agent');
+        expect(await service.selectedAgents('user'), ['agent', 'other']);
+      },
+    );
+
+    for (final key in [packageKey, selectionKey]) {
+      test(
+        'cancelling the first download while writing $key preserves other stores',
+        () async {
+          await saveOtherStore();
+          cache.afterWrite = (writtenKey) {
+            if (writtenKey != key) return;
+            cache.afterWrite = null;
+            service.cancel(agentId: 'agent');
+          };
+
+          await expectLater(
+            service.synchronize('user', 'agent'),
+            issue(OfflinePackageIssue.cancelled),
+          );
+
+          expect(await service.selectedAgents('user'), ['other']);
+          expect(await service.read('user', 'agent'), isNull);
+          expect(await service.read('user', 'other'), isNotNull);
+        },
+      );
+    }
+
+    test('a failed selection write leaves no unselected package', () async {
+      await saveOtherStore();
+      cache.discardKey = selectionKey;
+
+      await expectLater(
+        service.synchronize('user', 'agent'),
+        issue(OfflinePackageIssue.storageUnavailable),
+      );
+
+      expect(await service.selectedAgents('user'), ['other']);
+      expect(await service.read('user', 'agent'), isNull);
+    });
+
+    test('cancelling the only selection rolls back both writes', () async {
+      cache.afterWrite = (key) {
+        if (key == selectionKey) service.cancel();
+      };
+
+      await expectLater(
+        service.synchronize('user', 'agent'),
+        issue(OfflinePackageIssue.cancelled),
+      );
+
+      expect(await service.selectedAgents('user'), isEmpty);
+      expect(await service.read('user', 'agent'), isNull);
+      expect(cache.data, isEmpty);
+    });
+
+    test('an invalid selection cannot replace an existing package', () async {
+      await service.synchronize('user', 'agent');
+      cache.data[selectionKey] = '["other",null]';
+      load = () async => {
+        'rows': [2],
+      };
+
+      await expectLater(
+        service.synchronize('user', 'agent'),
+        issue(OfflinePackageIssue.storageUnavailable),
+      );
+
+      expect(cache.data[selectionKey], '["other",null]');
+      expect((await service.read('user', 'agent'))?.datasets['rows'], [1]);
+    });
+
+    for (final operation in ['read', 'write']) {
+      test(
+        'a checked selection $operation error preserves the other stores',
+        () async {
+          final checked = _CheckedCache()
+            ..data[selectionKey] = '["other"]'
+            ..failRead = operation == 'read'
+            ..failWrite = operation == 'write';
+          final packages = PwaPackageService(
+            platform: platform,
+            store: OfflinePackageStore(checked),
+            cache: checked,
+            authorization: authorization,
+            loader: (_, _, _, _, _) => load(),
+            clock: () => now,
+          );
+
+          await expectLater(
+            packages.synchronize('user', 'agent'),
+            issue(OfflinePackageIssue.storageUnavailable),
+          );
+
+          expect(await packages.selectedAgents('user'), ['other']);
+          expect(await packages.read('user', 'agent'), isNull);
+        },
+      );
+    }
+
+    test(
+      'a failed refresh keeps the selection and the previous package',
+      () async {
+        await service.synchronize('user', 'agent');
+        cache.discardKey = packageKey;
+        load = () async => {
+          'rows': [2],
+        };
+
+        await expectLater(
+          service.synchronize('user', 'agent'),
+          issue(OfflinePackageIssue.storageUnavailable),
+        );
+
+        expect(await service.selectedAgents('user'), ['agent']);
+        expect((await service.read('user', 'agent'))?.datasets['rows'], [1]);
+      },
+    );
+  });
+
   test(
     'cancellation during publication restores the previous generation',
     () async {
@@ -132,6 +357,7 @@ void main() {
         throwsA(isA<OfflinePackageException>()),
       );
       expect((await service.read('user', 'agent'))?.datasets['rows'], [1]);
+      expect(await service.selectedAgents('user'), ['agent']);
     },
   );
   test(
@@ -258,15 +484,18 @@ void main() {
       expect(await service.selectedAgents('user'), isEmpty);
     },
   );
-  test('confirmed revocation removes a prior package', () async {
+  test('selection cleanup errors do not hide a confirmed revocation', () async {
     await service.synchronize('user', 'agent');
+    cache.discardKey = 'pwa/selected/user';
     when(() => authorization.authorize('agent')).thenThrow(
       const AuthorizationFailure(message: 'revoked', userMessage: 'revoked'),
     );
+
     await expectLater(
       service.synchronize('user', 'agent'),
       throwsA(isA<AuthorizationFailure>()),
     );
+
     expect(await service.read('user', 'agent'), isNull);
   });
   test(

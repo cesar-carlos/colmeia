@@ -69,10 +69,34 @@ class OfflineOverviewRepository implements OverviewRepository {
         ),
       );
     }
-    return Success(
-      OverviewModel.fromJson(
-        Map<String, dynamic>.from(package.datasets['overview'] as Map),
-      ).toEntity(),
+    final dataset = package.datasets['overview'];
+    if (dataset is! Map<String, dynamic>) return _unavailableOverview();
+    final OverviewModel model;
+    try {
+      model = OverviewModel.fromJson(dataset);
+    } on FormatException catch (error, stackTrace) {
+      return _unavailableOverview(error, stackTrace);
+      // The persisted model uses casts for nested rows and required KPIs.
+      // ignore: avoid_catching_errors
+    } on TypeError catch (error, stackTrace) {
+      return _unavailableOverview(error, stackTrace);
+    }
+    return Success(model.toEntity());
+  }
+
+  AppResult<Overview> _unavailableOverview([
+    Object? cause,
+    StackTrace? stackTrace,
+  ]) {
+    return Failure(
+      ValidationFailure(
+        message: 'offline_data_unavailable',
+        userMessage:
+            'O resumo offline está indisponível. '
+            'Verifique a conexão e atualize o pacote.',
+        cause: cause,
+        stackTrace: stackTrace,
+      ),
     );
   }
 
