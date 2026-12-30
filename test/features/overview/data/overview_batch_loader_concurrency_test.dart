@@ -49,7 +49,7 @@ class _MockLoadLucratividade extends Mock
 class _MockFactsStore extends Mock implements AgentQueryFactsStore {
   @override
   AgentQueryFactWriteGuard get writeGuard =>
-      (_) => true;
+      AgentQueryFactWriteGuard(0, (_, _) => true);
 }
 
 void main() {

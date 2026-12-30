@@ -53,7 +53,7 @@ class _MockMonthlyRepository extends Mock
 class _MockFactsStore extends Mock implements AgentQueryFactsStore {
   @override
   AgentQueryFactWriteGuard get writeGuard =>
-      (_) => true;
+      AgentQueryFactWriteGuard(0, (_, _) => true);
 }
 
 class _MockTargetResolver extends Mock implements AgentQueryTargetResolver {}

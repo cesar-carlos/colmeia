@@ -1,9 +1,41 @@
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/agent_queries/domain/agent_sql_rpc_failure_ui_key.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_batch_execution_result.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_bridge_pagination.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
 
 /// Rejects bounded aggregates whose completeness cannot be established.
 abstract final class AgentSqlResultCompleteness {
+  /// Validate the returned page independently of any total across pages.
+  static bool canCacheUnary(
+    AgentSqlExecutionResult result, {
+    required AgentSqlExecuteRequest request,
+  }) {
+    final received = result.rows.length;
+    final returned = result.pagination?.returnedRows;
+    if (received == 0 ||
+        result.rowCount != received ||
+        (returned != null && returned != received)) {
+      return false;
+    }
+    final limit = request.executeOptions?.maxRows;
+    final pagination = request.pagination;
+    if (pagination is AgentSqlPagePagination &&
+        received > pagination.pageSize) {
+      return false;
+    }
+    if (limit == null || received < limit) return true;
+    // A full requested page is reusable. A bounded aggregate at the same
+    // limit may be truncated, so the next caller must be able to retry.
+    return received == limit &&
+        switch (pagination) {
+          AgentSqlPagePagination(:final pageSize) => received == pageSize,
+          AgentSqlCursorPagination() => true,
+          null => false,
+        };
+  }
+
   /// A successful RPC can still contain failed, missing or duplicate items.
   static bool canCacheBatch(
     AgentSqlBatchExecutionResult result, {

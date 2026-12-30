@@ -123,14 +123,12 @@ class CachingAgentQueriesRepository implements AgentQueriesRepository {
       return const Failure(OperationCancelledFailure());
     }
 
-    if (generation == _generation && result.isSuccess() && key != null) {
-      final execution = result.getOrThrow();
-      // Empty success payloads are often transport/agent flakiness on SQL
-      // Anywhere streaming (not a durable "no data" answer). Caching them
-      // poisons refreshes and sibling screens that share the same request key.
-      if (execution.rows.isNotEmpty) {
-        _store(key, result);
-      }
+    final execution = result.getOrNull();
+    if (generation == _generation &&
+        key != null &&
+        execution != null &&
+        AgentSqlResultCompleteness.canCacheUnary(execution, request: request)) {
+      _store(key, result);
     }
 
     return result;

@@ -6,8 +6,15 @@ typedef AgentQueryFactWrite = ({
   int schemaVersion,
 });
 
-/// Returns false for a key invalidated since a load began.
-typedef AgentQueryFactWriteGuard = bool Function(String storageKey);
+/// Captures the order in which loads started on the same store.
+final class const AgentQueryFactWriteGuard(
+  final int order,
+  final bool Function(String key, int? refreshOrder) _allows,
+) {
+  /// Only a newer refresh can supersede an overlapping refresh.
+  bool call(String storageKey, {bool refresh = false}) =>
+      _allows(storageKey, refresh ? order : null);
+}
 
 /// Opaque persistence for consolidated agent-query fact payloads.
 abstract interface class AgentQueryFactsStore {

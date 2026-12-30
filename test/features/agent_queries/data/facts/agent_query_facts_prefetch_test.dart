@@ -87,6 +87,29 @@ void main() {
     },
   );
 
+  test(
+    'should order refreshes by load start across delayed prefetch scopes',
+    () async {
+      final newer = AgentQueryFactsPrefetch(store);
+      Future<void> publish(AgentQueryFactsPrefetch load, int value) =>
+          AgentQueryFactsPrefetch.run(
+            load,
+            () => store.writePayloads(
+              [
+                (storageKey: day, payload: [value], schemaVersion: 2),
+              ],
+              guard: AgentQueryFactsPrefetch.guardFor(store),
+              refresh: true,
+            ),
+          );
+
+      await publish(prefetch, 10);
+      await publish(newer, 20);
+      await publish(prefetch, 30);
+      expect(await store.readPayload(storageKey: day), [20]);
+    },
+  );
+
   test('should discard a probe after replacement or invalidation', () async {
     await store.writePayload(storageKey: day, payload: [4], schemaVersion: 2);
     await AgentQueryFactsPrefetch.run(prefetch, () async {

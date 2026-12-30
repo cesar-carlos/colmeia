@@ -26,14 +26,17 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   Future<void> _mutationTail = Future<void>.value();
 
   _Invalidation _current = _Invalidation();
+  int _loadOrder = 0;
 
   @override
-  AgentQueryFactWriteGuard get writeGuard => _current.allows;
+  AgentQueryFactWriteGuard get writeGuard =>
+      AgentQueryFactWriteGuard(++_loadOrder, _current.allows);
 
-  void _invalidate(bool Function(String) matches) {
+  void _invalidate(bool Function(String) matches, {int? throughOrder}) {
     final next = _Invalidation();
     _current
       ..matches = matches
+      ..throughOrder = throughOrder
       ..next = next;
     _current = next;
   }
@@ -168,11 +171,11 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
   }) {
     final removals = <String>{
       for (final key in removeKeys)
-        if (guard == null || guard(key)) key,
+        if (guard == null || guard(key, refresh: refresh)) key,
     };
     final pending = <AgentQueryFactWrite>[
       for (final write in writes)
-        if (guard == null || guard(write.storageKey)) write,
+        if (guard == null || guard(write.storageKey, refresh: refresh)) write,
     ];
     if (pending.isEmpty && removals.isEmpty) return Future<void>.value();
     if (refresh || removals.isNotEmpty) {
@@ -181,7 +184,7 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
         if (refresh)
           for (final write in pending) write.storageKey,
       };
-      _invalidate(replaced.contains);
+      _invalidate(replaced.contains, throughOrder: guard?.order);
     }
     return _mutate(() async {
       final writtenByUser = <String, List<String>>{};
@@ -355,10 +358,16 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
 /// intervening invalidations, with no permanent history per storage key.
 final class _Invalidation {
   bool Function(String)? matches;
+  int? throughOrder;
   _Invalidation? next;
 
-  bool allows(String key) {
+  bool allows(String key, int? refreshOrder) {
     for (_Invalidation? node = this; node != null; node = node.next) {
+      // Direct invalidations have no cutoff and block all outstanding loads.
+      final cutoff = node.throughOrder;
+      if (refreshOrder != null && cutoff != null && refreshOrder > cutoff) {
+        continue;
+      }
       if (node.matches?.call(key) ?? false) return false;
     }
     return true;

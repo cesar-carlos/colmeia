@@ -10,6 +10,7 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_options.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute_request.dart';
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_result.dart';
+import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_pagination_result.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_queries_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -118,6 +119,78 @@ void main() {
     check(caching.cacheSize).equals(1);
   });
 
+  for (final (name, reported, received, maxRows, returnedRows) in [
+    ('overstated count', 2, 1, null, null),
+    ('understated count', 1, 2, null, null),
+    ('reached limit', 2, 2, 2, null),
+    ('exceeded limit', 3, 3, 2, null),
+    ('inconsistent page', 1, 1, 2, 2),
+  ]) {
+    test(
+      'should retry incomplete unary SQL and cache the recovery for $name',
+      () async {
+        final request = baseRequest.copyWith(
+          executeOptions: AgentSqlExecuteOptions(maxRows: maxRows),
+          pagination: returnedRows == null
+              ? null
+              : const AgentSqlPagePagination(page: 1, pageSize: 2),
+        );
+        final incomplete = AgentSqlExecutionResult(
+          rows: List.filled(received, {'value': -1}),
+          rowCount: reported,
+          pagination: returnedRows == null
+              ? null
+              : AgentSqlPaginationResult(returnedRows: returnedRows),
+        );
+        final delegate = _SequenceAgentQueriesRepository()
+          ..enqueue(Success(incomplete))
+          ..enqueue(_successResult(rowCount: 1));
+        final caching = CachingAgentQueriesRepository(delegate: delegate);
+
+        final first = await caching.executeSql(request);
+        expect(first.getOrThrow(), same(incomplete));
+        expect(caching.cacheSize, 0);
+        final retry = await caching.executeSql(request);
+        final cached = await caching.executeSql(request);
+        expect(retry.getOrThrow().rows.single['value'], 1);
+        expect(cached.getOrThrow(), same(retry.getOrThrow()));
+        expect(delegate.callCount, 2);
+        expect(caching.cacheHits, 1);
+      },
+    );
+  }
+
+  test(
+    'should cache a full page when pagination explicitly requests it',
+    () async {
+      final request = baseRequest.copyWith(
+        executeOptions: const AgentSqlExecuteOptions(maxRows: 2),
+        pagination: const AgentSqlPagePagination(page: 1, pageSize: 2),
+      );
+      final delegate = _SequenceAgentQueriesRepository()
+        ..enqueue(
+          const Success(
+            AgentSqlExecutionResult(
+              rows: [
+                {'id': 1},
+                {'id': 2},
+              ],
+              rowCount: 2,
+              pagination: AgentSqlPaginationResult(
+                returnedRows: 2,
+                hasNextPage: true,
+              ),
+            ),
+          ),
+        );
+      final caching = CachingAgentQueriesRepository(delegate: delegate);
+      await caching.executeSql(request);
+      final cached = await caching.executeSql(request);
+      expect(cached.getOrThrow().rows, hasLength(2));
+      expect(delegate.callCount, 1);
+    },
+  );
+
   test('should keep paginated requests in separate cache entries', () async {
     final delegate = _SequenceAgentQueriesRepository();
     final caching = CachingAgentQueriesRepository(delegate: delegate);
@@ -157,7 +230,7 @@ void main() {
       const AgentSqlExecuteRequest(
         agentId: 'agent-1',
         sql: 'SELECT 1',
-        executeOptions: AgentSqlExecuteOptions(maxRows: 5),
+        executeOptions: AgentSqlExecuteOptions(maxRows: 6),
       ),
     );
     final unbounded = await caching.executeSql(
@@ -484,11 +557,10 @@ AgentSqlExecuteRequest _request(String sql) {
 }
 
 AppResult<AgentSqlExecutionResult> _successResult({required int rowCount}) {
-  final rows = rowCount <= 0
-      ? const <Map<String, dynamic>>[]
-      : <Map<String, dynamic>>[
-          <String, dynamic>{'value': rowCount},
-        ];
+  final rows = List<Map<String, dynamic>>.generate(
+    rowCount,
+    (_) => {'value': rowCount},
+  );
   return Success<AgentSqlExecutionResult, AppFailure>(
     AgentSqlExecutionResult(
       rows: rows,

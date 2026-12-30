@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
@@ -103,6 +104,64 @@ void main() {
         expect(fakeDelegate.loadCount, 1);
       },
     );
+
+    for (final newerFirst in [false, true]) {
+      test(
+        'should retain the latest refresh when the ${newerFirst ? 'newer' : 'older'} request finishes first',
+        () async {
+          final day = DateTime(2026, 6);
+          final filter = ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: day,
+            dataVendaFim: day,
+          );
+          final started = [Completer<void>(), Completer<void>()];
+          final release = [Completer<void>(), Completer<void>()];
+          fakeDelegate.onLoad = () async {
+            final index = fakeDelegate.loadCount - 1;
+            started[index].complete();
+            await release[index].future;
+            fakeDelegate.rows = [
+              ResumoTotalDiarioVendasRow(
+                codEmpresa: 1,
+                codFilial: 1,
+                dataVenda: day,
+                qtdVendas: 1,
+                valorTotalDiarioVenda: (index + 1) * 100.0,
+              ),
+            ];
+          };
+          Future<AppResult<List<ResumoTotalDiarioVendasRow>>> refresh() =>
+              cachingRepo.load(
+                userId: 'u1',
+                agentId: 'a1',
+                filter: filter,
+                cachePolicy: AgentQueryLoadPolicy.forceRefresh,
+              );
+
+          final older = refresh();
+          await started.first.future;
+          final newer = refresh();
+          await started.last.future;
+          final pending = [older, newer];
+          for (final index in newerFirst ? [1, 0] : [0, 1]) {
+            release[index].complete();
+            final response = await pending[index];
+            expect(
+              response.getOrThrow().single.valorTotalDiarioVenda,
+              (index + 1) * 100,
+            );
+          }
+          fakeDelegate.onLoad = null;
+          final cached = await cachingRepo.load(
+            userId: 'u1',
+            agentId: 'a1',
+            filter: filter,
+          );
+          expect(cached.getOrThrow().single.valorTotalDiarioVenda, 200);
+          expect(fakeDelegate.loadCount, 2);
+        },
+      );
+    }
 
     for (final days in [1, 2]) {
       for (final action in [
@@ -372,6 +431,78 @@ void main() {
 
       expect(result.getOrNull()?.single.qtdVendas, 1);
       expect(fakeDelegate.loadCount, greaterThan(0));
+    });
+
+    for (final invalid in ['{}', '[]', 'null', '[null]']) {
+      test(
+        'should replace invalid cached facts when the payload is $invalid',
+        () async {
+          final filter = ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: DateTime(2026, 6),
+            dataVendaFim: DateTime(2026, 6),
+          );
+          await cachingRepo.factsStore.writePayload(
+            storageKey: strategy.storageKey(
+              userId: 'u1',
+              agentId: 'a1',
+              bucketId: '2026-06-01',
+              rangeFilter: filter,
+            ),
+            payload: utf8.encode(invalid),
+            schemaVersion: strategy.schemaVersion,
+          );
+          fakeDelegate.rows = [
+            ResumoTotalDiarioVendasRow(
+              codEmpresa: 1,
+              codFilial: 1,
+              dataVenda: DateTime(2026, 6),
+              qtdVendas: 7,
+              valorTotalDiarioVenda: 70,
+            ),
+          ];
+          for (var attempt = 0; attempt < 2; attempt++) {
+            final loaded = await cachingRepo.load(
+              userId: 'u1',
+              agentId: 'a1',
+              filter: filter,
+            );
+            expect(loaded.getOrThrow().single.qtdVendas, 7);
+          }
+          expect(fakeDelegate.loadCount, 1);
+        },
+      );
+    }
+
+    test('should evict an invalid fact even when reloading fails', () async {
+      final filter = ResumoTotalDiarioVendasFilter(
+        dataVendaInicio: DateTime(2026, 6),
+        dataVendaFim: DateTime(2026, 6),
+      );
+      final key = strategy.storageKey(
+        userId: 'u1',
+        agentId: 'a1',
+        bucketId: '2026-06-01',
+        rangeFilter: filter,
+      );
+      final facts = cachingRepo.factsStore;
+      await facts.writePayload(
+        storageKey: key,
+        payload: utf8.encode('{}'),
+        schemaVersion: strategy.schemaVersion,
+      );
+      final repository = CachingResumoTotalDiarioVendasRepositoryImpl(
+        delegate: _AlwaysFailingDelegate(),
+        factsStore: facts,
+        clock: () => clock,
+      );
+      final result = await repository.load(
+        userId: 'u1',
+        agentId: 'a1',
+        filter: filter,
+      );
+
+      expect(result.exceptionOrNull()?.message, 'range-failed');
+      expect(await facts.readPayload(storageKey: key), isNull);
     });
 
     test(

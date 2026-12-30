@@ -433,6 +433,75 @@ void main() {
     );
 
     test(
+      'should order overlapping refresh writes and removals per key',
+      () async {
+        final store = memoryAgentQueryFactsStore();
+        final prefix = AgentQueryFactsKeyPrefix.forUser('u1');
+        final first = '${prefix}a:dailySales:1';
+        final second = '${prefix}a:dailySales:2';
+        final third = '${prefix}a:dailySales:3';
+        final oldest = store.writeGuard;
+        final middle = store.writeGuard;
+        final latest = store.writeGuard;
+        final ordinary = store.writeGuard;
+
+        await store.writePayloads(
+          [
+            (storageKey: first, payload: [1], schemaVersion: 1),
+          ],
+          removeKeys: {second},
+          guard: middle,
+          refresh: true,
+        );
+        await store.writePayloads(
+          [
+            (storageKey: second, payload: [2], schemaVersion: 1),
+          ],
+          removeKeys: {first},
+          guard: latest,
+          refresh: true,
+        );
+        await store.writePayloads(
+          [
+            (storageKey: first, payload: [0], schemaVersion: 1),
+            (storageKey: third, payload: [3], schemaVersion: 1),
+          ],
+          removeKeys: {second},
+          guard: oldest,
+          refresh: true,
+        );
+        await store.writePayloads([
+          (storageKey: second, payload: [0], schemaVersion: 1),
+        ], guard: ordinary);
+
+        expect(await store.readPayload(storageKey: first), isNull);
+        expect(await store.readPayload(storageKey: second), [2]);
+        expect(await store.readPayload(storageKey: third), [3]);
+      },
+    );
+
+    test(
+      'should block every pending refresh after explicit invalidation',
+      () async {
+        final store = memoryAgentQueryFactsStore();
+        final key = '${AgentQueryFactsKeyPrefix.forUser('u1')}a:dailySales:1';
+        final older = store.writeGuard;
+        final newer = store.writeGuard;
+        await store.removeKey(key);
+        for (final guard in [older, newer]) {
+          await store.writePayloads(
+            [
+              (storageKey: key, payload: [1], schemaVersion: 1),
+            ],
+            guard: guard,
+            refresh: true,
+          );
+        }
+        expect(await store.readPayload(storageKey: key), isNull);
+      },
+    );
+
+    test(
       'refresh protects new values and empty buckets from a late result',
       () async {
         final store = memoryAgentQueryFactsStore();

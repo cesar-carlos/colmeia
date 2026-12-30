@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:colmeia/core/cache/app_kv_cache_key_prefixes.dart';
+import 'package:colmeia/features/agent_queries/data/cache/agent_query_fact_payload.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_bucket_plan.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_cache_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/cache/agent_query_cache_strategy.dart';
@@ -125,13 +126,8 @@ final class ResumoTotalDiarioVendasCacheStrategy
 
   @override
   List<ResumoTotalDiarioVendasRow> decodePayload(List<int> bytes) {
-    final decoded = jsonDecode(utf8.decode(bytes));
-    if (decoded is! List<dynamic>) {
-      return const <ResumoTotalDiarioVendasRow>[];
-    }
-    return decoded
-        .map((item) {
-          final map = item as Map<String, dynamic>;
+    return decodeAgentQueryFactRows(bytes)
+        .map((map) {
           return ResumoTotalDiarioVendasRow(
             codEmpresa: map['codEmpresa'] as int,
             codFilial: map['codFilial'] as int,
