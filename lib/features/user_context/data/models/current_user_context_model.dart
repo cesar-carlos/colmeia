@@ -60,12 +60,18 @@ class CurrentUserContextModel {
   };
 
   CurrentUserContext toEntity({String? persistedActiveStoreId}) {
+    final scope = CurrentUserScope(
+      profile: profile.toEntity(),
+      access: access.toEntity(),
+    );
     return CurrentUserContext(
-      scope: CurrentUserScope(
-        profile: profile.toEntity(),
-        access: access.toEntity(),
-      ),
-      activeStoreId: persistedActiveStoreId ?? activeStoreId,
+      scope: scope,
+      activeStoreId:
+          persistedActiveStoreId != null &&
+              persistedActiveStoreId.trim().isNotEmpty &&
+              scope.canAccessStore(persistedActiveStoreId)
+          ? persistedActiveStoreId
+          : activeStoreId,
     );
   }
 }

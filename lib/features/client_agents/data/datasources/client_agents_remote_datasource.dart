@@ -353,7 +353,6 @@ class ApiClientAgentsRemoteDataSource
     );
     return parseClientAgentTokenBody(
       response.data ?? const <String, dynamic>{},
-      fallbackAgentId: agentId,
     );
   }
 
@@ -368,7 +367,6 @@ class ApiClientAgentsRemoteDataSource
     );
     return parseClientAgentTokenBody(
       response.data ?? const <String, dynamic>{},
-      fallbackAgentId: agentId,
     );
   }
 }

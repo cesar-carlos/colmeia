@@ -27,6 +27,9 @@ class PwaDatasetLoader {
     AgentQueriesCancelScope cancelScope,
   ) async {
     final context = await _context.loadUserContext(userId: user);
+    if (!context.toEntity().isValidFor(user)) {
+      throw const OfflinePackageException(OfflinePackageIssue.incomplete);
+    }
     final overviewResult = await _overview.loadOverview(
       userId: user,
       policy: OverviewLoadPolicy.forceRefresh,

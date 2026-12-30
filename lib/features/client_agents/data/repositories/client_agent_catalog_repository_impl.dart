@@ -95,6 +95,7 @@ class ClientAgentCatalogRepositoryImpl implements ClientAgentCatalogRepository {
     return withRepositoryErrorMapping<ClientAgentCatalogItem>(
       action: () async {
         final remote = await _remoteDataSource.fetchCatalogAgentById(trimmed);
+        requireMatchingAgentId(requested: trimmed, returned: remote.agentId);
         await _localDataSource.saveCatalogAgentById(
           userId: userId,
           agentId: trimmed,
@@ -113,7 +114,7 @@ class ClientAgentCatalogRepositoryImpl implements ClientAgentCatalogRepository {
           userId: userId,
           agentId: trimmed,
         );
-        if (cached == null) {
+        if (cached == null || cached.agentId != trimmed) {
           return null;
         }
         final onlineIds = await _cacheSupport.readOnlineAgentIds(
@@ -160,6 +161,7 @@ class ClientAgentCatalogRepositoryImpl implements ClientAgentCatalogRepository {
           body: request.toWireJson(),
           idempotencyKey: request.idempotencyKey,
         );
+        requireMatchingAgentId(requested: trimmed, returned: remote.agentId);
         await _localDataSource.saveCatalogAgentById(
           userId: userId,
           agentId: trimmed,

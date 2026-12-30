@@ -1,4 +1,5 @@
 import 'package:checks/checks.dart';
+import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/user_context/data/datasources/user_context_local_datasource.dart';
 import 'package:colmeia/features/user_context/data/datasources/user_context_remote_datasource.dart';
 import 'package:colmeia/features/user_context/data/models/current_user_context_model.dart';
@@ -24,18 +25,21 @@ void main() {
 
   CurrentUserContextModel buildContextModel({
     String activeStoreId = 'store-1',
+    String userId = 'client-1',
+    List<StoreScope> stores = const [
+      StoreScope(id: 'store-1', name: 'Loja 1'),
+      StoreScope(id: 'store-2', name: 'Loja 2'),
+    ],
   }) {
     return CurrentUserContextModel(
-      profile: const UserProfileModel(
-        id: 'client-1',
+      profile: UserProfileModel(
+        id: userId,
         name: 'Alice',
         roleLabel: 'Owner',
       ),
-      access: const UserAccessScopeModel(
-        allowedStores: <StoreScope>[
-          StoreScope(id: 'store-1', name: 'Loja 1'),
-        ],
-        permissions: <UserPermission>{UserPermission.viewDashboard},
+      access: UserAccessScopeModel(
+        allowedStores: stores,
+        permissions: const <UserPermission>{UserPermission.viewDashboard},
       ),
       activeStoreId: activeStoreId,
     );
@@ -51,6 +55,82 @@ void main() {
   });
 
   group('loadUserContext', () {
+    for (final offline in [false, true]) {
+      for (final (scenario, model) in [
+        ('another user', buildContextModel(userId: 'client-2')),
+        ('a revoked active store', buildContextModel(activeStoreId: 'removed')),
+        ('no allowed stores', buildContextModel(stores: const [])),
+        (
+          'a blank store',
+          buildContextModel(
+            activeStoreId: ' ',
+            stores: const [StoreScope(id: ' ', name: 'Blank')],
+          ),
+        ),
+      ]) {
+        test('should reject $scenario (offline: $offline)', () async {
+          if (offline) {
+            repository = UserContextRepositoryImpl(
+              localDataSource: local,
+              remoteDataSource: remote,
+              offlineContextLoader: (_) async => model.toEntity(),
+            );
+          } else {
+            when(() => local.readActiveStoreId('client-1'))
+                .thenAnswer((_) async => null);
+            when(() => remote.loadUserContext(userId: 'client-1'))
+                .thenAnswer((_) async => model);
+          }
+          final result = await repository.loadUserContext(userId: 'client-1');
+          expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+          if (offline) {
+            verifyZeroInteractions(remote);
+            verifyZeroInteractions(local);
+          }
+        });
+      }
+    }
+
+    test(
+      'should use an authorized offline context without querying other sources',
+      () async {
+        final context = buildContextModel().toEntity();
+        repository = UserContextRepositoryImpl(
+          localDataSource: local,
+          remoteDataSource: remote,
+          offlineContextLoader: (_) async => context,
+        );
+        final result = await repository.loadUserContext(userId: 'client-1');
+        expect(result.getOrThrow(), same(context));
+        verifyZeroInteractions(remote);
+        verifyZeroInteractions(local);
+      },
+    );
+
+    test('should reject an empty user before looking up any context', () async {
+      final result = await repository.loadUserContext(userId: ' ');
+      expect(result.exceptionOrNull(), isA<ValidationFailure>());
+      verifyZeroInteractions(remote);
+      verifyZeroInteractions(local);
+    });
+
+    for (final persisted in ['removed', '', 'store-2']) {
+      test(
+        'should apply only allowed persisted store choices ($persisted)',
+        () async {
+          when(() => local.readActiveStoreId('client-1'))
+              .thenAnswer((_) async => persisted);
+          when(() => remote.loadUserContext(userId: 'client-1'))
+              .thenAnswer((_) async => buildContextModel());
+          final result = await repository.loadUserContext(userId: 'client-1');
+          expect(
+            result.getOrThrow().activeStoreId,
+            persisted == 'store-2' ? persisted : 'store-1',
+          );
+        },
+      );
+    }
+
     test('returns Success with merged context when remote and local '
         'datasources both succeed', () async {
       when(

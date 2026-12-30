@@ -24,20 +24,28 @@ class UserContextRepositoryImpl implements UserContextRepository {
   Future<AppResult<CurrentUserContext>> loadUserContext({
     required String userId,
   }) async {
-    try {
-      final offline = await offlineContextLoader?.call(userId);
-      if (offline != null) return Success(offline);
-      final persistedActiveStoreId = await _localDataSource.readActiveStoreId(
-        userId,
-      );
-      final model = await _remoteDataSource.loadUserContext(
-        userId: userId,
-      );
-      return Success<CurrentUserContext, AppFailure>(
-        model.toEntity(
-          persistedActiveStoreId: persistedActiveStoreId,
+    if (userId.trim().isEmpty) {
+      return const Failure(
+        ValidationFailure(
+          message: 'User id is empty',
+          userMessage: 'Identificador do usuário inválido.',
         ),
       );
+    }
+    try {
+      final context =
+          await offlineContextLoader?.call(userId) ??
+          await _loadRemoteContext(userId);
+      if (!context.isValidFor(userId)) {
+        return const Failure(
+          AuthorizationFailure(
+            message: 'User context does not match the requested user or store access',
+            userMessage:
+                'Não foi possível confirmar o acesso do usuário à loja.',
+          ),
+        );
+      }
+      return Success(context);
     } on DioException catch (error, stackTrace) {
       final statusCode = error.response?.statusCode;
       return Failure<CurrentUserContext, AppFailure>(
@@ -84,6 +92,12 @@ class UserContextRepositoryImpl implements UserContextRepository {
         ),
       );
     }
+  }
+
+  Future<CurrentUserContext> _loadRemoteContext(String userId) async {
+    final persisted = await _localDataSource.readActiveStoreId(userId);
+    final model = await _remoteDataSource.loadUserContext(userId: userId);
+    return model.toEntity(persistedActiveStoreId: persisted);
   }
 
   @override

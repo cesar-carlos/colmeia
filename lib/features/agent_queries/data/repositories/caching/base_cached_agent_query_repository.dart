@@ -182,6 +182,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       );
     }
 
+    final denied = _accessFailure(prefetchedNetworkResults.values);
+    if (denied != null) return Failure(denied);
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
@@ -193,9 +195,10 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       (key) => !removals.contains(key) && !guard(key),
     );
     if (lostCacheHit()) return const Failure(OperationCancelledFailure());
-    final bucketResults = await _loadBucketsInWaves(
+    final result = await _loadBucketsInWaves(
       bucketIds: plan.allBucketIdsInRange,
-      loadBucket: (bucketId) => _loadBucket(
+      parent: cancelScope,
+      loadBucket: (bucketId, scope) => _loadBucket(
         userId: userId,
         agentId: agentId,
         rangeFilter: filter,
@@ -216,10 +219,13 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         bridgeTimeoutMs: bridgeTimeoutMs,
         hubPresenceOnlineAgentIdsSnapshot: hubPresenceOnlineAgentIdsSnapshot,
         hubConnectedFromApprovedCatalogRow: hubConnectedFromApprovedCatalogRow,
-        cancelScope: cancelScope,
+        cancelScope: scope,
       ),
     );
 
+    // Access denial invalidates every pending change, including successful
+    // earlier days and evictions queued for malformed cached payloads.
+    if (_deniesAccess(result.exceptionOrNull())) return result;
     if ((cancelScope?.isCancelled ?? false) || lostCacheHit()) {
       return const Failure(OperationCancelledFailure());
     }
@@ -236,16 +242,18 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       }
     }
 
-    final rows = <Row>[];
-    for (final bucketResult in bucketResults) {
-      final bucketRows = bucketResult.getOrNull();
-      if (bucketRows == null) {
-        return Failure<List<Row>, AppFailure>(bucketResult.exceptionOrNull()!);
-      }
-      rows.addAll(bucketRows);
-    }
+    return result;
+  }
 
-    return Success<List<Row>, AppFailure>(rows);
+  bool _deniesAccess(AppFailure? failure) =>
+      failure is SessionFailure || failure is AuthorizationFailure;
+
+  AppFailure? _accessFailure(Iterable<AppResult<List<Row>>> results) {
+    for (final result in results) {
+      final failure = result.exceptionOrNull();
+      if (_deniesAccess(failure)) return failure;
+    }
+    return null;
   }
 
   List<String> _resolveNeedNetworkBucketIds({
@@ -310,6 +318,9 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
               hubConnectedFromApprovedCatalogRow,
           cancelScope: cancelScope,
         );
+        if (_deniesAccess(grouped[run.first]?.exceptionOrNull())) {
+          return grouped;
+        }
         if (_strategy.factKind == AgentQueryFactKind.monthlyParcels &&
             AgentSqlResultCompleteness.reachedRowLimit(
               grouped[run.first]?.exceptionOrNull(),
@@ -518,26 +529,66 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     return '${AgentQueryFactsKeyPrefix.forAgent(userId: userId, agentId: agentId)}${_strategy.factKind.name}:$cacheScopeId:$bucketId';
   }
 
-  Future<List<AppResult<List<Row>>>> _loadBucketsInWaves({
+  Future<AppResult<List<Row>>> _loadBucketsInWaves({
     required List<String> bucketIds,
-    required Future<AppResult<List<Row>>> Function(String bucketId) loadBucket,
+    required AgentQueriesCancelScope? parent,
+    required Future<AppResult<List<Row>>> Function(
+      String bucketId,
+      AgentQueriesCancelScope? scope,
+    )
+    loadBucket,
   }) async {
-    if (bucketIds.isEmpty) {
-      return <AppResult<List<Row>>>[];
-    }
     final waveSize = math.max(1, _bucketLoadConcurrency);
-    final results = <AppResult<List<Row>>>[];
-    for (var start = 0; start < bucketIds.length; start += waveSize) {
-      final end = math.min(start + waveSize, bucketIds.length);
-      final chunk = await Future.wait(
-        List<Future<AppResult<List<Row>>>>.generate(
-          end - start,
-          (offset) => loadBucket(bucketIds[start + offset]),
-        ),
-      );
-      results.addAll(chunk);
+    final rows = <Row>[];
+    // A caller may share its scope with other agents. Cancel only siblings
+    // in this load, forwarding navigation and deadline cancellation down.
+    final child = waveSize > 1 && bucketIds.length > 1
+        ? AgentQueriesCancelScope.forDeadline(
+            parent: parent,
+            deadline: parent?.deadline,
+            diagnostics: parent?.diagnostics,
+          )
+        : null;
+    final unregister = child == null
+        ? null
+        : parent?.registerLocalCancellation(
+            () => child.cancelAll(
+              reason:
+                  parent.cancellationFailure ??
+                  const OperationCancelledFailure(),
+            ),
+          );
+    AppFailure? denied;
+    AppFailure? firstFailure;
+    Future<AppResult<List<Row>>> load(String id) async {
+      final result = await loadBucket(id, child ?? parent);
+      final failure = result.exceptionOrNull();
+      if (failure != null && _deniesAccess(failure)) {
+        denied ??= failure;
+        child?.cancelAll(reason: failure);
+      }
+      return result;
     }
-    return results;
+
+    try {
+      for (var start = 0; start < bucketIds.length; start += waveSize) {
+        final end = math.min(start + waveSize, bucketIds.length);
+        final chunk = await Future.wait(
+          bucketIds.getRange(start, end).map(load),
+        );
+        if (denied != null) return Failure(denied!);
+        if (parent?.isCancelled ?? false) {
+          return const Failure(OperationCancelledFailure());
+        }
+        for (final result in chunk) {
+          firstFailure ??= result.exceptionOrNull();
+          if (firstFailure == null) rows.addAll(result.getOrThrow());
+        }
+      }
+      return firstFailure == null ? Success(rows) : Failure(firstFailure);
+    } finally {
+      unregister?.call();
+    }
   }
 
   Future<Map<String, List<int>>> _readClosedBucketPayloads({
@@ -660,6 +711,9 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       final execution = batchResult.getOrNull();
       if (execution == null) {
         final failure = batchResult.exceptionOrNull()!;
+        if (_deniesAccess(failure)) {
+          return {chunkBucketIds.first: Failure(failure)};
+        }
         for (final bucketId in chunkBucketIds) {
           results[bucketId] = Failure<List<Row>, AppFailure>(failure);
         }

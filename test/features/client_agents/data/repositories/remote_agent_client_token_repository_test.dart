@@ -188,6 +188,143 @@ void main() {
     }
   });
 
+  group('token response identity', () {
+    void respondWith(Map<String, dynamic> payload) {
+      final dio = Dio();
+      addTearDown(dio.close);
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.resolve(
+            Response<Map<String, dynamic>>(
+              requestOptions: options,
+              data: payload,
+              statusCode: 200,
+            ),
+          ),
+        ),
+      );
+      repository = RemoteAgentClientTokenRepository(
+        remoteDataSource: ApiClientAgentsRemoteDataSource(dio),
+        localStore: localStore,
+      );
+    }
+
+    for (final (reason, payload) in <(String, Map<String, dynamic>)>[
+      ('missing agent', {'clientToken': 'foreign'}),
+      ('blank agent', {'agentId': '', 'clientToken': 'foreign'}),
+      ('missing token', {'agentId': agentId}),
+      ('malformed token', {'agentId': agentId, 'clientToken': 1}),
+    ]) {
+      test('should reject HTTP reads and updates with a $reason', () async {
+        respondWith(payload);
+        final read = await repository.getToken(
+          userId: userId,
+          agentId: agentId,
+        );
+        final saved = await repository.saveToken(
+          userId: userId,
+          agentId: agentId,
+          clientToken: 'new',
+        );
+        expect(read.exceptionOrNull()?.cause, isA<FormatException>());
+        expect(saved.exceptionOrNull()?.cause, isA<FormatException>());
+        verifyZeroInteractions(secure);
+      });
+    }
+
+    test(
+      'should accept an explicit null HTTP token for the requested agent',
+      () async {
+        respondWith({'agentId': agentId, 'clientToken': null});
+        final result = await repository.getToken(
+          userId: userId,
+          agentId: agentId,
+        );
+        expect(result.getOrThrow().token, isNull);
+        verify(
+          () => secure.delete(
+            key: 'colmeia.agent_client_token.v1|$userId|$agentId',
+          ),
+        ).called(1);
+      },
+    );
+
+    const foreign = ClientAgentTokenResponseDto(
+      agentId: 'another-agent',
+      clientToken: 'foreign',
+    );
+
+    test(
+      'should reject a mismatched GET without using or changing local data',
+      () async {
+        when(() => remote.fetchClientAgentToken(agentId: agentId))
+            .thenAnswer((_) async => foreign);
+        final result = await repository.getToken(
+          userId: userId,
+          agentId: agentId,
+        );
+        expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+        verifyZeroInteractions(secure);
+      },
+    );
+
+    test(
+      'should skip a mismatched hydration without falling back to stale data',
+      () async {
+        when(() => secure.read(key: any(named: 'key'))).thenAnswer(
+          (_) async =>
+              _storedTokenEnvelope('stale', savedAt: DateTime.utc(2020)),
+        );
+        when(() => remote.fetchClientAgentToken(agentId: agentId))
+            .thenAnswer((_) async => foreign);
+        when(() => remote.fetchClientAgentToken(agentId: 'ok')).thenAnswer(
+          (_) async => const ClientAgentTokenResponseDto(
+            agentId: 'ok',
+            clientToken: 'valid',
+          ),
+        );
+        final tokens = await repository.readMany(
+          userId: userId,
+          agentIds: [agentId, 'ok'],
+        );
+        expect(tokens, {'ok': 'valid'});
+        verifyNever(
+          () => secure.write(
+            key: 'colmeia.agent_client_token.v1|$userId|$agentId',
+            value: any(named: 'value'),
+          ),
+        );
+        verifyNever(() => secure.delete(key: any(named: 'key')));
+      },
+    );
+
+    for (final remove in [false, true]) {
+      test(
+        'should reject a mismatched PUT before local mutation (remove: $remove)',
+        () async {
+          when(
+            () => remote.putClientAgentToken(
+              agentId: agentId,
+              request: any(named: 'request'),
+            ),
+          ).thenAnswer((_) async => foreign);
+          final failure = remove
+              ? (await repository.removeToken(
+                  userId: userId,
+                  agentId: agentId,
+                )).exceptionOrNull()
+              : (await repository.saveToken(
+                  userId: userId,
+                  agentId: agentId,
+                  clientToken: 'new',
+                )).exceptionOrNull();
+          expect(failure, isA<AuthorizationFailure>());
+          verifyZeroInteractions(secure);
+        },
+      );
+    }
+  });
+
   group('overlapping token operations', () {
     late Completer<void> started;
     late Completer<ClientAgentTokenResponseDto> pending;
@@ -278,6 +415,61 @@ void main() {
         expect(stored, isEmpty);
       });
 
+      for (final late in ['token', 'empty', 'denied']) {
+        test(
+          '$method should not replace a newer GET with a late $late response',
+          () async {
+            final reading = read();
+            await started.future;
+            when(() => remote.fetchClientAgentToken(agentId: agentId))
+                .thenAnswer(
+                  (_) async => const ClientAgentTokenResponseDto(
+                    agentId: agentId,
+                    clientToken: 'current',
+                  ),
+                );
+            final newer = await repository.getToken(
+              userId: userId,
+              agentId: agentId,
+            );
+            expect(newer.getOrThrow().token, 'current');
+            if (late == 'denied') {
+              final request = RequestOptions(path: '/token');
+              pending.completeError(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.badResponse,
+                  response: Response<void>(
+                    requestOptions: request,
+                    statusCode: 403,
+                  ),
+                ),
+              );
+            } else {
+              pending.complete(
+                late == 'token'
+                    ? old
+                    : const ClientAgentTokenResponseDto(
+                        agentId: agentId,
+                        clientToken: null,
+                      ),
+              );
+            }
+            expect(await reading, isNull);
+            expect(
+              await localStore.read(userId: userId, agentId: agentId),
+              'current',
+            );
+            expect(
+              await repository.readMany(userId: userId, agentIds: [agentId]),
+              {agentId: 'current'},
+            );
+            verify(() => remote.fetchClientAgentToken(agentId: agentId))
+                .called(2);
+          },
+        );
+      }
+
       for (final rejected in [false, true]) {
         test(
           '$method should preserve a later save when an old GET completes (403: $rejected)',
@@ -359,6 +551,84 @@ void main() {
         pending.complete(old);
         expect(await reading, isEmpty);
         expect(stored, isEmpty);
+      },
+    );
+
+    test(
+      'should discard a warm read taken during a remote token update',
+      () async {
+        stored[key] = _storedTokenEnvelope('cached', savedAt: DateTime.now());
+        final updating = repository.getToken(userId: userId, agentId: agentId);
+        await started.future;
+        final captured = Completer<void>();
+        final release = Completer<void>();
+        when(() => secure.read(key: key)).thenAnswer((_) async {
+          final value = stored[key];
+          captured.complete();
+          await release.future;
+          return value;
+        });
+        final cached = repository.readMany(userId: userId, agentIds: [agentId]);
+        await captured.future;
+        pending.complete(
+          const ClientAgentTokenResponseDto(
+            agentId: agentId,
+            clientToken: 'current',
+          ),
+        );
+        expect((await updating).getOrThrow().token, 'current');
+        release.complete();
+        expect(await cached, isEmpty);
+      },
+    );
+
+    test(
+      'should keep a valid GET when a later request only failed transiently',
+      () async {
+        final reading = repository.getToken(userId: userId, agentId: agentId);
+        await started.future;
+        when(() => remote.fetchClientAgentToken(agentId: agentId)).thenThrow(
+          DioException(
+            requestOptions: RequestOptions(path: '/token'),
+            type: DioExceptionType.connectionError,
+          ),
+        );
+        expect(
+          (await repository.getToken(
+            userId: userId,
+            agentId: agentId,
+          )).isError(),
+          isTrue,
+        );
+        pending.complete(old);
+        expect((await reading).getOrThrow().token, 'old');
+        expect(await localStore.read(userId: userId, agentId: agentId), 'old');
+      },
+    );
+
+    test(
+      'should protect a newer batch hydration against a late single GET',
+      () async {
+        final reading = repository.getToken(userId: userId, agentId: agentId);
+        await started.future;
+        when(() => remote.fetchClientAgentToken(agentId: agentId)).thenAnswer(
+          (_) async => const ClientAgentTokenResponseDto(
+            agentId: agentId,
+            clientToken: 'current',
+          ),
+        );
+        expect(await repository.readMany(userId: userId, agentIds: [agentId]), {
+          agentId: 'current',
+        });
+        pending.complete(old);
+        expect(
+          (await reading).exceptionOrNull(),
+          isA<OperationCancelledFailure>(),
+        );
+        expect(
+          await localStore.read(userId: userId, agentId: agentId),
+          'current',
+        );
       },
     );
 

@@ -2,17 +2,19 @@ import 'package:colmeia/features/client_agents/data/models/agent_catalog_record_
 import 'package:colmeia/features/client_agents/data/models/client_agent_token_response_dto.dart';
 
 ClientAgentTokenResponseDto parseClientAgentTokenBody(
-  Map<String, dynamic> json, {
-  required String fallbackAgentId,
-}) {
-  final dto = ClientAgentTokenResponseDto.fromJson(json);
-  if (dto.agentId.isNotEmpty) {
-    return dto;
+  Map<String, dynamic> json,
+) {
+  // The hub must identify the link. Only an explicit null represents a
+  // missing token, not a missing field in an incomplete response.
+  final agentId = json['agentId'];
+  final token = json['clientToken'];
+  if (agentId is! String ||
+      agentId.trim().isEmpty ||
+      !json.containsKey('clientToken') ||
+      (token != null && token is! String)) {
+    throw const FormatException('Invalid client agent token response');
   }
-  return ClientAgentTokenResponseDto(
-    agentId: fallbackAgentId,
-    clientToken: dto.clientToken,
-  );
+  return ClientAgentTokenResponseDto.fromJson(json);
 }
 
 AgentCatalogRecordDto parseCatalogAgentBody(Map<String, dynamic> json) {

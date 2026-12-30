@@ -38,6 +38,8 @@ class _Remote extends Mock implements AgentQueriesRemoteDataSource {}
 
 class _CountingDelegate implements ResumoTotalDiarioVendasRepository {
   List<ResumoTotalDiarioVendasRow>? rangeRows;
+  final failures = <int, AppFailure>{};
+  AgentQueriesCancelScope? lastScope;
   int loadCount = 0;
   ResumoTotalDiarioVendasFilter? lastFilter;
 
@@ -55,6 +57,9 @@ class _CountingDelegate implements ResumoTotalDiarioVendasRepository {
   }) async {
     loadCount++;
     lastFilter = filter;
+    lastScope = cancelScope;
+    final failure = failures[filter.dataVendaInicio.day];
+    if (failure != null) return Failure(failure);
     if (rangeRows case final rows?) return Success(rows);
     final days = CalendarBucketClosure.daysInRange(
       start: filter.dataVendaInicio,
@@ -200,6 +205,184 @@ void main() {
     expect(result.exceptionOrNull()!.message, 'geraFinanceiro must be S or N');
     expect(delegate.loadCount, 0);
     verifyZeroInteractions(agentQueries);
+  });
+
+  group('access failures during bucket loading', () {
+    String keyFor(ResumoTotalDiarioVendasFilter filter, int day) =>
+        strategy.storageKey(
+          userId: 'u1',
+          agentId: 'a1',
+          bucketId: DateTime(2026, 1, day).toIso8601String().substring(0, 10),
+          rangeFilter: filter,
+        );
+
+    Future<ResumoTotalDiarioVendasFilter> seed(
+      int days,
+      Iterable<int> hits,
+    ) async {
+      final filter = ResumoTotalDiarioVendasFilter(
+        dataVendaInicio: DateTime(2026),
+        dataVendaFim: DateTime(2026, 1, days, 23, 59, 59, 999, 999),
+      );
+      for (final day in hits) {
+        await cachingRepo.factsStore.writePayload(
+          storageKey: keyFor(filter, day),
+          payload: strategy.encodePayload([
+            ResumoTotalDiarioVendasRow(
+              codEmpresa: 1,
+              codFilial: 1,
+              dataVenda: DateTime(2026, 1, day),
+              qtdVendas: 1,
+              valorTotalDiarioVenda: 1,
+            ),
+          ]),
+          schemaVersion: strategy.schemaVersion,
+        );
+      }
+      return filter;
+    }
+
+    for (final failure in const <AppFailure>[
+      AuthorizationFailure(message: 'denied'),
+      SessionFailure(message: 'expired'),
+    ]) {
+      test(
+        'should stop ranges and queued singles on ${failure.message}',
+        () async {
+          final filter = await seed(10, [3, 6, 9]);
+          delegate.failures[4] = failure;
+          when(() => agentQueries.executeSqlBatch(any())).thenAnswer(
+            (_) async =>
+                const Failure(NetworkFailure(message: 'unexpected batch')),
+          );
+          final result = await cachingRepo.load(
+            userId: 'u1',
+            agentId: 'a1',
+            filter: filter,
+          );
+          expect(result.exceptionOrNull(), same(failure));
+          expect(delegate.loadCount, 2);
+          verifyNever(() => agentQueries.executeSqlBatch(any()));
+          for (final day in [1, 2, 7, 8, 10]) {
+            expect(
+              await cachingRepo.factsStore.readPayload(
+                storageKey: keyFor(filter, day),
+              ),
+              isNull,
+            );
+          }
+          expect(
+            await cachingRepo.factsStore.readPayload(
+              storageKey: keyFor(filter, 3),
+            ),
+            isNotNull,
+          );
+        },
+      );
+
+      test(
+        'should prefer ${failure.message} over an earlier network failure',
+        () async {
+          final filter = await seed(5, [3]);
+          delegate.failures[1] = const NetworkFailure(message: 'offline');
+          delegate.failures[4] = failure;
+          final result = await cachingRepo.load(
+            userId: 'u1',
+            agentId: 'a1',
+            filter: filter,
+          );
+          expect(result.exceptionOrNull(), same(failure));
+          expect(delegate.loadCount, 2);
+        },
+      );
+
+      test(
+        'should stop before the next SQL batch on ${failure.message}',
+        () async {
+          const limit = kAgentSqlExecuteBatchMaxCommands;
+          final filter = await seed(2 * limit + 1, [
+            for (var i = 1; i <= limit; i++) 2 * i,
+          ]);
+          when(() => agentQueries.executeSqlBatch(any()))
+              .thenAnswer((_) async => Failure(failure));
+          final result = await cachingRepo.load(
+            userId: 'u1',
+            agentId: 'a1',
+            filter: filter,
+          );
+          expect(result.exceptionOrNull(), same(failure));
+          verify(() => agentQueries.executeSqlBatch(any())).called(1);
+          expect(delegate.loadCount, 0);
+        },
+      );
+
+      for (final parallelism in [1, 3]) {
+        test(
+          'should discard pending writes and stop waves on ${failure.message} (parallelism $parallelism)',
+          () async {
+            cachingRepo = CachingResumoTotalDiarioVendasRepositoryImpl(
+              delegate: delegate,
+              factsStore: memoryAgentQueryFactsStore(),
+              clock: () => clock,
+              bucketLoadConcurrency: parallelism,
+              useExecuteBatchForBuckets: false,
+            );
+            final filter = await seed(7, [2, 4, 6]);
+            delegate.failures[3] = failure;
+            final parent = AgentQueriesCancelScope();
+            final result = await cachingRepo.load(
+              userId: 'u1',
+              agentId: 'a1',
+              filter: filter,
+              cancelScope: parent,
+            );
+            expect(result.exceptionOrNull(), same(failure));
+            expect(delegate.loadCount, 2);
+            expect(parent.isCancelled, isFalse);
+            if (parallelism > 1) {
+              expect(delegate.lastScope?.isCancelled, isTrue);
+            }
+            expect(
+              await cachingRepo.factsStore.readPayload(
+                storageKey: keyFor(filter, 1),
+              ),
+              isNull,
+            );
+            expect(
+              await cachingRepo.factsStore.readPayload(
+                storageKey: keyFor(filter, 5),
+              ),
+              isNull,
+            );
+          },
+        );
+      }
+
+      test(
+        'should not evict a bad cached payload when access fails with ${failure.message}',
+        () async {
+          final filter = await seed(1, []);
+          final key = keyFor(filter, 1);
+          await cachingRepo.factsStore.writePayload(
+            storageKey: key,
+            payload: [1, 2, 3],
+            schemaVersion: strategy.schemaVersion,
+          );
+          delegate.failures[1] = failure;
+          final result = await cachingRepo.load(
+            userId: 'u1',
+            agentId: 'a1',
+            filter: filter,
+          );
+          expect(result.exceptionOrNull(), same(failure));
+          expect(await cachingRepo.factsStore.readPayload(storageKey: key), [
+            1,
+            2,
+            3,
+          ]);
+        },
+      );
+    }
   });
 
   test('365 daily buckets read each of 5000 range rows once', () async {

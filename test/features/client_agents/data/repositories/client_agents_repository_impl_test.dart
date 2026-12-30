@@ -855,6 +855,72 @@ void main() {
     },
   );
 
+  group('catalog agent identity', () {
+    final foreign = AgentCatalogRecordDto.fromJson({
+      'agentId': 'other',
+      'name': 'Other agent',
+      'status': 'active',
+      'createdAt': '2020-01-01T00:00:00.000Z',
+      'updatedAt': '2020-01-02T00:00:00.000Z',
+    });
+
+    test(
+      'should reject another catalog agent before caching or falling back',
+      () async {
+        when(() => remote.fetchCatalogAgentById('requested'))
+            .thenAnswer((_) async => foreign);
+        final result = await repository.loadCatalogAgentById(
+          userId: 'user-1',
+          agentId: ' requested ',
+        );
+        expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+        verifyZeroInteractions(local);
+      },
+    );
+
+    test('should ignore a cached catalog profile for another agent', () async {
+      when(() => remote.fetchCatalogAgentById('requested'))
+          .thenThrow(const NetworkFailure(message: 'offline'));
+      when(
+        () =>
+            local.readCatalogAgentById(userId: 'user-1', agentId: 'requested'),
+      ).thenAnswer((_) async => foreign);
+      when(
+        () => local.readOnlineAgents(
+          userId: 'user-1',
+          maxAge: any(named: 'maxAge'),
+        ),
+      ).thenAnswer((_) async => null);
+      final result = await repository.loadCatalogAgentById(
+        userId: 'user-1',
+        agentId: 'requested',
+      );
+      expect(result.exceptionOrNull(), isA<NetworkFailure>());
+      verifyNever(
+        () => local.readOnlineAgents(
+          userId: 'user-1',
+          maxAge: any(named: 'maxAge'),
+        ),
+      );
+    });
+
+    test('should reject a profile update for a different agent', () async {
+      when(
+        () => remote.patchAgentProfile(
+          agentId: 'requested',
+          body: any(named: 'body'),
+        ),
+      ).thenAnswer((_) async => foreign);
+      final result = await repository.updateCatalogAgentProfile(
+        userId: 'user-1',
+        agentId: 'requested',
+        request: const AgentProfileUpdateRequest(name: 'Updated'),
+      );
+      expect(result.exceptionOrNull(), isA<AuthorizationFailure>());
+      verifyZeroInteractions(local);
+    });
+  });
+
   test(
     'should return catalog agent by id when remote succeeds',
     () async {

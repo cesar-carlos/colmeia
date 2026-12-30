@@ -10,4 +10,10 @@ class CurrentUserContext {
   final String activeStoreId;
 
   CurrentUserScope get userScope => scope;
+
+  bool isValidFor(String userId) =>
+      userId.trim().isNotEmpty &&
+      scope.userId == userId &&
+      activeStoreId.trim().isNotEmpty &&
+      scope.canAccessStore(activeStoreId);
 }

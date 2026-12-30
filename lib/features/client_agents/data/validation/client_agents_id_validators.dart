@@ -45,6 +45,16 @@ RequiredStringValidation<T> requireAgentId<T extends Object>(String? agentId) {
   );
 }
 
+/// Reject a foreign response before caching it or consulting a fallback.
+void requireMatchingAgentId({
+  required String requested,
+  required String returned,
+}) {
+  if (requested.isEmpty || returned != requested) {
+    throw const AuthorizationFailure(message: 'agent_id_mismatch');
+  }
+}
+
 /// Convenience for validating a request/access-request id.
 RequiredStringValidation<T> requireRequestId<T extends Object>(
   String? requestId,
