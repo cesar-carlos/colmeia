@@ -11,6 +11,112 @@ import 'memory_agent_query_facts_store.dart';
 
 void main() {
   group('HiveAgentQueryFactsStore', () {
+    group('read recency', () {
+      final prefix = AgentQueryFactsKeyPrefix.forUser('first');
+      final other = AgentQueryFactsKeyPrefix.forUser('second');
+      final index = '${prefix}__lru_v1';
+      final a = '${prefix}a:dailySales:1';
+      final b = '${prefix}a:dailySales:2';
+      final c = '${prefix}b:monthlyParcels:1';
+      final d = '${prefix}b:monthlyParcels:2';
+      late MemoryAppCacheStore memory;
+      late HiveAgentQueryFactsStore store;
+
+      Future<void> write(List<String> keys, {Set<String> remove = const {}}) =>
+          store.writePayloads([
+            for (final key in keys)
+              (storageKey: key, payload: [1], schemaVersion: 1),
+          ], removeKeys: remove);
+
+      setUp(() async {
+        memory = MemoryAppCacheStore();
+        store = HiveAgentQueryFactsStore(memory, maxEntriesPerUser: 3);
+        await write([a, b, c]);
+        memory.reads.clear();
+        memory.writes.clear();
+      });
+
+      test('should keep a frequently read fact without extra index I/O or invalidating prefetch', () async {
+        final revision = store.readRevision;
+        for (var i = 0; i < 10; i++) {
+          expect(await store.readPayload(storageKey: a), [1]);
+        }
+        expect(memory.reads, List.filled(10, a));
+        expect(memory.writes, isEmpty);
+        expect(store.readRevision, revision);
+
+        await write([d]);
+
+        expect(memory.reads.where((key) => key == index), hasLength(1));
+        expect(memory.writes, [d, index]);
+        expect(jsonDecode((await memory.getString(index))!), [c, a, d]);
+        expect(await store.readPayload(storageKey: b), isNull);
+        expect(await store.readPayload(storageKey: a), [1]);
+      });
+
+      test(
+        'should merge batch hits in last-use order per user and skip misses',
+        () async {
+          final e = '${other}a:dailySales:1';
+          final f = '${other}a:dailySales:2';
+          final g = '${other}a:dailySales:3';
+          await write([e, f, g]);
+          memory.writes.clear();
+          final hits = await store.readPayloadsForKeys(
+            storageKeys: [a, e, b, d, a],
+          );
+          expect(hits.keys, unorderedEquals([a, b, e]));
+          expect(memory.writes, isEmpty);
+          await write([d]);
+          await write(['${other}a:dailySales:4']);
+          expect(jsonDecode((await memory.getString(index))!), [b, a, d]);
+          expect(await memory.getString(c), isNull);
+          expect(await memory.getString(f), isNull);
+          expect(await memory.getString(e), isNotNull);
+        },
+      );
+
+      test('should discard read promotions on logout even if persisted data remains', () async {
+        await store.readPayload(storageKey: a);
+        await store.invalidatePendingWrites();
+        await write([d]);
+        expect(jsonDecode((await memory.getString(index))!), [b, c, d]);
+      });
+
+      test('should ignore a batch hit that finishes after logout', () async {
+        final pending = store.readPayloadsForKeys(storageKeys: [a]);
+        await store.invalidatePendingWrites();
+        await pending;
+        await write([d]);
+        expect(jsonDecode((await memory.getString(index))!), [b, c, d]);
+      });
+
+      test(
+        'should not restore removed, corrupt or stale facts from buffered hits',
+        () async {
+          await store.readPayloadsForKeys(storageKeys: [a, b, c]);
+          await memory.putString(key: a, value: 'broken');
+          expect(await store.readPayload(storageKey: a), isNull);
+          expect(
+            await store.readPayload(storageKey: b, expectedSchemaVersion: 2),
+            isNull,
+          );
+          await write([d], remove: {c});
+          expect(jsonDecode((await memory.getString(index))!), [d]);
+        },
+      );
+
+      test(
+        'should ignore a hit removed by another store before the next write',
+        () async {
+          await store.readPayload(storageKey: a);
+          await HiveAgentQueryFactsStore(memory).removeKey(a);
+          await write([d]);
+          expect(jsonDecode((await memory.getString(index))!), [b, c, d]);
+        },
+      );
+    });
+
     test('should update each user index once and retain the latest writes in a batch', () async {
       final memory = MemoryAppCacheStore();
       final store = HiveAgentQueryFactsStore(memory, maxEntriesPerUser: 2);

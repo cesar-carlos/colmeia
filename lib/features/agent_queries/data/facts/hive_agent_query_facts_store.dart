@@ -23,6 +23,9 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
 
   final AppCacheStore _cacheStore;
   final int _maxEntriesPerUser;
+  // Fold successful reads into the next index write. A hit must not incur
+  // storage I/O for retention or invalidate a payload prefetched by the caller.
+  final _recentReads = <String, Set<String>>{};
   Future<void> _mutationTail = Future<void>.value();
 
   _Invalidation _current = _Invalidation();
@@ -46,6 +49,7 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     // Every earlier guard stops here, including loads from the old session.
     _current.matches = (_) => true;
     _current = _Invalidation();
+    _recentReads.clear();
     _revision++;
     return _mutationTail;
   }
@@ -81,6 +85,27 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     required String storageKey,
     int? expectedSchemaVersion,
   }) async {
+    final guard = _current;
+    final payload = await _readPayload(storageKey, expectedSchemaVersion);
+    if (payload != null) _recordRead(storageKey, guard);
+    return payload;
+  }
+
+  void _recordRead(String key, _Invalidation guard) {
+    final userId = _userIdFromStorageKey(key);
+    if (userId == null || _maxEntriesPerUser <= 0 || !guard.allows(key, null)) {
+      return;
+    }
+    final reads = (_recentReads[userId] ??= <String>{})
+      ..remove(key)
+      ..add(key);
+    if (reads.length > _maxEntriesPerUser) reads.remove(reads.first);
+  }
+
+  Future<List<int>?> _readPayload(
+    String storageKey,
+    int? expectedSchemaVersion,
+  ) async {
     final raw = await _cacheStore.getString(storageKey);
     if (raw == null || raw.isEmpty) {
       AgentQueryFactsStoreMetrics.instance.misses++;
@@ -135,18 +160,16 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     if (storageKeys.isEmpty) {
       return const <String, List<int>>{};
     }
+    final guard = _current;
     final payloads = await Future.wait(
-      storageKeys.map(
-        (key) => readPayload(
-          storageKey: key,
-          expectedSchemaVersion: expectedSchemaVersion,
-        ),
-      ),
+      storageKeys.map((key) => _readPayload(key, expectedSchemaVersion)),
     );
+    // Preserve request order even when the storage reads finish out of order.
     final result = <String, List<int>>{};
     for (var i = 0; i < storageKeys.length; i++) {
       final payload = payloads[i];
       if (payload != null) {
+        _recordRead(storageKeys[i], guard);
         result[storageKeys[i]] = payload;
       }
     }
@@ -289,6 +312,11 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     final previousLength = orderedKeys.length;
     orderedKeys.removeAll(removals);
     if (writes.isEmpty && previousLength == orderedKeys.length) return;
+    // Promote only keys still present in the persisted index. Another tab
+    // or this very batch may have removed them since the read.
+    for (final key in _recentReads.remove(userId) ?? const <String>{}) {
+      if (orderedKeys.remove(key)) orderedKeys.add(key);
+    }
     for (final key in writes) {
       orderedKeys
         ..remove(key)
@@ -326,6 +354,9 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     required String userId,
     required bool Function(String) matches,
   }) async {
+    final reads = _recentReads[userId];
+    reads?.removeWhere(matches);
+    if (reads != null && reads.isEmpty) _recentReads.remove(userId);
     final orderedKeys = await _readLruIndex(userId);
     final previousLength = orderedKeys.length;
     orderedKeys.removeWhere(matches);

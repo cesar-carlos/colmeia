@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:colmeia/core/cache/app_cache_store.dart';
@@ -6,6 +7,13 @@ import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_ports.dart';
 import 'package:colmeia/features/agent_queries/domain/scheduling/cache_refresh_schedule.dart';
 import 'package:uuid/uuid.dart';
+
+typedef _DecodedSnapshot = ({
+  String revision,
+  String snapshotId,
+  int bytes,
+  Map<String, dynamic> data,
+});
 
 class LocalCacheRefreshScheduleRepository
     implements CacheRefreshScheduleRepository {
@@ -20,8 +28,18 @@ class LocalCacheRefreshScheduleRepository
   final _reportedInvalid = <String>{};
   static final _snapshotIdPattern = RegExp(r'^[a-f0-9-]{36}$');
 
+  // The user index lock serializes loads. Only the immutable payload is
+  // reusable: metadata must still come from storage, including on Web.
+  static const _maxDecodedJobs = 4;
+  static const int _maxEncodedBytes = 8 * 1024 * 1024;
+  final _decoded = <(String, String), _DecodedSnapshot>{};
+
+  void _forgetUser(String user) =>
+      _decoded.removeWhere((job, _) => job.$1 == user);
+
   void _authorize(String user) {
     if (!(isAuthorized?.call(user) ?? true)) {
+      _forgetUser(user);
       throw const SessionFailure(message: 'schedule_session_changed');
     }
   }
@@ -59,6 +77,7 @@ class LocalCacheRefreshScheduleRepository
   }
 
   CacheRefreshRecord _invalid(String user, String id) {
+    _decoded.remove((user, id));
     if (_reportedInvalid.add(_key(user, id))) {
       AppLogger.warning('cache.refresh.record_quarantined');
     }
@@ -84,7 +103,10 @@ class LocalCacheRefreshScheduleRepository
     bool includeSnapshot = false,
   }) async {
     final raw = await _cache.getString(_key(user, id));
-    if (raw == null) return null;
+    if (raw == null) {
+      _decoded.remove((user, id));
+      return null;
+    }
     late CacheRefreshRecord record;
     late Map<String, dynamic> json;
     try {
@@ -113,32 +135,88 @@ class LocalCacheRefreshScheduleRepository
       // The index lock protects migration against concurrent edits/publication.
       record = await _publish(record, snapshot: record.snapshot);
     }
-    if (!includeSnapshot || record.snapshotId == null) return record;
-    final snapshotRaw = await _cache.getString(
-      '${_snapshots(user, id)}${record.snapshotId}',
+    final job = (user, id);
+    final cached = _decoded[job];
+    if (cached != null &&
+        (cached.revision != record.revision ||
+            cached.snapshotId != record.snapshotId ||
+            cached.bytes != record.snapshotBytes)) {
+      _decoded.remove(job);
+    }
+    final snapshotId = record.snapshotId;
+    if (!includeSnapshot || snapshotId == null) return record;
+    return _withSnapshot(record, snapshotId);
+  }
+
+  Future<CacheRefreshRecord> _withSnapshot(
+    CacheRefreshRecord record,
+    String snapshotId,
+  ) async {
+    final user = record.schedule.userId;
+    final id = record.schedule.id;
+    _authorize(user);
+    final job = (user, id);
+    final cached = _decoded.remove(job);
+    final Map<String, dynamic> snapshot;
+    if (cached != null) {
+      _decoded[job] = cached;
+      snapshot = cached.data;
+    } else {
+      final raw = await _cache.getString('${_snapshots(user, id)}$snapshotId');
+      if (raw == null) {
+        AppLogger.warning('cache.refresh.snapshot_missing');
+        return record;
+      }
+      try {
+        snapshot =
+            jsonDecode(raw, reviver: _freezeJson) as Map<String, dynamic>;
+      } on FormatException {
+        return _invalid(user, id);
+        // JSON root casts reject corrupted snapshots at this storage boundary.
+        // ignore: avoid_catching_errors
+      } on TypeError {
+        return _invalid(user, id);
+      }
+      // UTF-8 takes at least one byte per code unit. Do not retain a
+      // snapshot if its persisted size is missing or implausibly small.
+      if (record.snapshotBytes >= raw.length) {
+        _remember(job, (
+          revision: record.revision,
+          snapshotId: snapshotId,
+          bytes: record.snapshotBytes,
+          data: snapshot,
+        ));
+      }
+    }
+    return CacheRefreshRecord(
+      schedule: record.schedule,
+      revision: record.revision,
+      state: record.state,
+      snapshotId: record.snapshotId,
+      snapshotBytes: record.snapshotBytes,
+      currentDayPartial: record.currentDayPartial,
+      queryKeys: record.queryKeys,
+      snapshot: snapshot,
     );
-    if (snapshotRaw == null) {
-      AppLogger.warning('cache.refresh.snapshot_missing');
-      return record;
+  }
+
+  // jsonDecode visits children first. Wrap them without copying every row.
+  static Object? _freezeJson(Object? _, Object? value) => switch (value) {
+    Map<String, dynamic>() => UnmodifiableMapView<String, dynamic>(value),
+    List<dynamic>() => UnmodifiableListView<dynamic>(value),
+    _ => value,
+  };
+
+  void _remember((String, String) job, _DecodedSnapshot snapshot) {
+    if (snapshot.bytes > _maxEncodedBytes) return;
+    var total = snapshot.bytes;
+    for (final entry in _decoded.values) {
+      total += entry.bytes;
     }
-    try {
-      return CacheRefreshRecord(
-        schedule: record.schedule,
-        revision: record.revision,
-        state: record.state,
-        snapshotId: record.snapshotId,
-        snapshotBytes: record.snapshotBytes,
-        currentDayPartial: record.currentDayPartial,
-        queryKeys: record.queryKeys,
-        snapshot: jsonDecode(snapshotRaw) as Map<String, dynamic>,
-      );
-    } on FormatException {
-      return _invalid(user, id);
-      // JSON root casts reject corrupted snapshots at this storage boundary.
-      // ignore: avoid_catching_errors
-    } on TypeError {
-      return _invalid(user, id);
+    while (_decoded.length >= _maxDecodedJobs || total > _maxEncodedBytes) {
+      total -= _decoded.remove(_decoded.keys.first)!.bytes;
     }
+    _decoded[job] = snapshot;
   }
 
   @override
@@ -146,14 +224,17 @@ class LocalCacheRefreshScheduleRepository
     String user,
     String id, {
     bool includeSnapshot = true,
-  }) => _lock.run(
-    'index-$user',
-    () => _read(user, id, includeSnapshot: includeSnapshot),
-  );
+  }) => _lock.run('index-$user', () async {
+    final record = await _read(user, id, includeSnapshot: includeSnapshot);
+    if (record != null) _authorize(user);
+    return record;
+  });
 
   Future<List<CacheRefreshRecord>> _list(String user) async {
     final records = <CacheRefreshRecord>[];
-    for (final id in await _ids(user)) {
+    final ids = await _ids(user);
+    _decoded.removeWhere((job, _) => job.$1 == user && !ids.contains(job.$2));
+    for (final id in ids) {
       final record = await _read(user, id);
       if (record != null) records.add(record);
     }
@@ -200,6 +281,7 @@ class LocalCacheRefreshScheduleRepository
       _key(s.userId, s.id),
       published.toJson(includeSnapshot: false),
     );
+    _decoded.remove((s.userId, s.id));
     try {
       await _cache.removeKeysWhere(
         prefix: _snapshots(s.userId, s.id),
@@ -297,6 +379,7 @@ class LocalCacheRefreshScheduleRepository
   @override
   Future<void> remove(String user, String id) =>
       _lock.run('index-$user', () async {
+        _decoded.remove((user, id));
         await _invalidateIndex(user);
         await _cache.removeString(_key(user, id));
         if (await _cache.getString(_key(user, id)) != null) {
@@ -310,6 +393,7 @@ class LocalCacheRefreshScheduleRepository
       });
   @override
   Future<void> clearUser(String user) => _lock.run('index-$user', () async {
+    _forgetUser(user);
     await _cache.removeKeysWithPrefix(_prefix(user));
     if (await _cache.getString('${_prefix(user)}index') != null) {
       throw const StorageFailure(message: 'schedule_delete_failed');

@@ -919,26 +919,47 @@ void main() {
       },
     );
 
-    test('separate stores see publication, edits, removal and logout without another full scan on hits', () async {
-      final memory = MemoryAppCacheStore();
-      final lock = LocalCacheRefreshLock();
-      final writer = LocalCacheRefreshScheduleRepository(memory, lock);
-      final reader = LocalCacheRefreshScheduleRepository(memory, lock);
-      repository = ScheduledQuerySnapshots(
-        queries,
-        reader,
-        presence,
-        () => true,
+    group('published snapshots', () {
+      const batch = AgentSqlExecuteBatchRequest(
+        agentId: 'agent',
+        requestingUserId: 'user',
+        commands: [
+          AgentSqlExecuteBatchCommand(sql: 'SELECT value FROM report'),
+        ],
       );
+      late MemoryAppCacheStore memory;
+      late LocalCacheRefreshScheduleRepository writer;
+      setUp(() {
+        memory = MemoryAppCacheStore();
+        final lock = LocalCacheRefreshLock();
+        writer = LocalCacheRefreshScheduleRepository(memory, lock);
+        repository = ScheduledQuerySnapshots(
+          queries,
+          LocalCacheRefreshScheduleRepository(memory, lock),
+          presence,
+          () => true,
+        );
+      });
+
+      Iterable<String> payloadReads() =>
+          memory.reads.where((key) => key.contains('/snapshots/'));
+
       Future<int> readValue() async {
         final result = await repository.executeSql(request);
         return result.getOrThrow().rows.single['value'] as int;
       }
 
       Future<void> publish(int value) async {
-        final previous = (await writer.read('user', 'job'))!;
+        final previous = (await writer.read(
+          'user',
+          'job',
+          includeSnapshot: false,
+        ))!;
         final now = DateTime.now();
         final period = schedule.resolvePeriod(now);
+        final rows = [
+          {'value': value},
+        ];
         expect(
           await writer.commit(
             previous,
@@ -951,10 +972,19 @@ void main() {
                 'queries': {
                   AgentQueriesRequestKey.build(request): {
                     'kind': 'sql',
-                    'rows': [
-                      {'value': value},
-                    ],
+                    'rows': rows,
                     'rowCount': 1,
+                  },
+                  AgentQueriesRequestKey.buildBatch(batch): {
+                    'kind': 'batch',
+                    'items': [
+                      {
+                        'index': 0,
+                        'rows': rows,
+                        'rowCount': 1,
+                        'columns': <Object?>[],
+                      },
+                    ],
                   },
                 },
               },
@@ -964,36 +994,91 @@ void main() {
         );
       }
 
-      expect(await readValue(), 12);
-      await writer.save(schedule);
-      expect(await readValue(), 12);
-      await publish(42);
-      memory.reads.clear();
-      for (var i = 0; i < 10; i++) {
+      test('should read one payload for concurrent SQL and batch requests and recheck every permission', () async {
+        await writer.save(schedule);
+        await publish(42);
+        memory.reads.clear();
+
+        Future<int> readBatch() async {
+          final result = await repository.executeSqlBatch(batch);
+          return result.getOrThrow().items.single.rows.single['value'] as int;
+        }
+
+        final results = await Future.wait([
+          for (var i = 0; i < 5; i++) ...[readValue(), readBatch()],
+        ]);
+
+        expect(results, everyElement(42));
+        expect(payloadReads(), hasLength(1));
+        verify(() => presence.reconcile('user', 'agent')).called(10);
+        verifyZeroInteractions(queries);
+      });
+
+      test('should isolate returned rows and reject a warm result when access changes', () async {
+        await writer.save(schedule);
+        await publish(42);
+        memory.reads.clear();
+        final result = (await repository.executeSql(request)).getOrThrow();
+        result.rows.single['value'] = -1;
         expect(await readValue(), 42);
-      }
-      expect(memory.reads.where((key) => key.endsWith('/index')), hasLength(1));
-      await publish(43);
-      expect(await readValue(), 43);
-      await writer.save(
-        CacheRefreshSchedule(
-          id: 'job',
-          userId: 'user',
-          agentId: 'agent',
-          reportId: 'report',
-          enabled: false,
-        ),
-      );
-      expect(await readValue(), 12);
-      await writer.save(schedule);
-      expect(await readValue(), 43);
-      await writer.remove('user', 'job');
-      expect(await readValue(), 12);
-      await writer.save(schedule);
-      await publish(44);
-      expect(await readValue(), 44);
-      await writer.clearUser('user');
-      expect(await readValue(), 12);
+
+        when(() => presence.reconcile('user', 'agent'))
+            .thenAnswer((_) async => RefreshAgentAvailability.denied);
+        expect(await readValue(), 12);
+        verify(() => queries.executeSql(request)).called(1);
+        expect(payloadReads(), hasLength(1));
+      });
+
+      test('should reject the warm generation if another tab republishes during authorization', () async {
+        await writer.save(schedule);
+        await publish(42);
+        expect(await readValue(), 42);
+        when(() => presence.reconcile('user', 'agent')).thenAnswer((_) async {
+          await publish(43);
+          return RefreshAgentAvailability.online;
+        });
+        expect(await readValue(), 12);
+        when(() => presence.reconcile('user', 'agent'))
+            .thenAnswer((_) async => RefreshAgentAvailability.online);
+        expect(await readValue(), 43);
+      });
+
+      test('separate stores see publication, edits, removal and logout without another full scan on hits', () async {
+        expect(await readValue(), 12);
+        await writer.save(schedule);
+        expect(await readValue(), 12);
+        await publish(42);
+        memory.reads.clear();
+        for (var i = 0; i < 10; i++) {
+          expect(await readValue(), 42);
+        }
+        expect(
+          memory.reads.where((key) => key.endsWith('/index')),
+          hasLength(1),
+        );
+        expect(payloadReads(), hasLength(1));
+        await publish(43);
+        expect(await readValue(), 43);
+        await writer.save(
+          CacheRefreshSchedule(
+            id: 'job',
+            userId: 'user',
+            agentId: 'agent',
+            reportId: 'report',
+            enabled: false,
+          ),
+        );
+        expect(await readValue(), 12);
+        await writer.save(schedule);
+        expect(await readValue(), 43);
+        await writer.remove('user', 'job');
+        expect(await readValue(), 12);
+        await writer.save(schedule);
+        await publish(44);
+        expect(await readValue(), 44);
+        await writer.clearUser('user');
+        expect(await readValue(), 12);
+      });
     });
   });
 

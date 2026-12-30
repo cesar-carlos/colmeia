@@ -84,6 +84,123 @@ void main() {
       hasLength(10000),
     );
   });
+  group('decoded generations', () {
+    Future<void> publish(String id, {String? value}) async {
+      await store.save(schedule(id));
+      await store.commit(
+        (await store.read('user', id))!,
+        const CacheRefreshState(),
+        snapshot: {
+          'rows': [
+            {'value': value ?? id},
+          ],
+        },
+      );
+    }
+
+    Iterable<String> payloadReads() =>
+        cache.reads.where((key) => key.contains('/snapshots/'));
+
+    test('should keep shared snapshot data immutable at every level', () async {
+      await publish('A');
+      final snapshot = (await store.read('user', 'A'))!.snapshot!;
+      final rows = snapshot['rows'] as List;
+      expect(
+        () => (rows.single as Map)['value'] = 'changed',
+        throwsUnsupportedError,
+      );
+      expect(rows.clear, throwsUnsupportedError);
+      expect(snapshot.clear, throwsUnsupportedError);
+      expect((await store.read('user', 'A'))!.snapshot, same(snapshot));
+    });
+
+    test('should evict the least recently used job when a fifth generation is read', () async {
+      for (final id in ['A', 'B', 'C', 'D', 'E']) {
+        await publish(id);
+      }
+      for (final id in ['A', 'B', 'C', 'D', 'A', 'E']) {
+        await store.read('user', id);
+      }
+      cache.reads.clear();
+      await store.read('user', 'A');
+      await store.read('user', 'B');
+      expect(payloadReads().single, contains('/snapshots/B/'));
+    });
+
+    test(
+      'should still read oversized snapshots without retaining them',
+      () async {
+        await publish('A', value: 'x' * (8 * 1024 * 1024));
+        cache.reads.clear();
+        for (var i = 0; i < 2; i++) {
+          expect((await store.read('user', 'A'))!.snapshot, isNotNull);
+        }
+        expect(payloadReads(), hasLength(2));
+      },
+    );
+
+    test('should limit the combined encoded size across jobs', () async {
+      final value = 'x' * (4 * 1024 * 1024);
+      await publish('A', value: value);
+      await publish('B', value: value);
+      await store.read('user', 'A');
+      await store.read('user', 'B');
+      cache.reads.clear();
+      await store.read('user', 'B');
+      await store.read('user', 'A');
+      expect(payloadReads().single, contains('/snapshots/A/'));
+    });
+
+    test('should reload a retained generation when a second store changes its revision', () async {
+      await publish('A');
+      final saved = (await store.read('user', 'A'))!;
+      final writer = LocalCacheRefreshScheduleRepository(cache, lock);
+      await writer.commit(saved, const CacheRefreshState());
+      cache.reads.clear();
+      final current = (await store.read('user', 'A'))!;
+      expect(current.revision, isNot(saved.revision));
+      expect(current.snapshotId, saved.snapshotId);
+      expect(current.snapshot, saved.snapshot);
+      expect(payloadReads(), hasLength(1));
+    });
+
+    test('should retry a missing or malformed payload after repair', () async {
+      await publish('A');
+      final key = cache.values.keys.singleWhere(
+        (key) => key.contains('/snapshots/'),
+      );
+      final saved = cache.values.remove(key)!;
+      expect((await store.read('user', 'A'))!.snapshot, isNull);
+      cache.values[key] = '{bad json';
+      expect((await store.read('user', 'A'))!.isQuarantined, isTrue);
+      cache.values[key] = saved;
+      expect((await store.read('user', 'A'))!.snapshot, jsonDecode(saved));
+    });
+
+    test(
+      'should block and forget a cached payload after a session change',
+      () async {
+        var authorized = true;
+        store = LocalCacheRefreshScheduleRepository(
+          cache,
+          lock,
+          isAuthorized: (_) => authorized,
+        );
+        await publish('A');
+        await store.read('user', 'A');
+        authorized = false;
+        await expectLater(
+          store.read('user', 'A'),
+          throwsA(isA<SessionFailure>()),
+        );
+        authorized = true;
+        cache.reads.clear();
+        await store.read('user', 'A');
+        expect(payloadReads(), hasLength(1));
+      },
+    );
+  });
+
   test('v1 migrates once and preserves the snapshot without rewriting raw results during listing', () async {
     await store.save(schedule('A'));
     final key = cache.values.keys.firstWhere((key) => key.contains('/job/'));

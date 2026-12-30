@@ -2,7 +2,7 @@
 abstract final class AgentQueryFactsStoreLimits {
   /// Maximum fact payload entries kept per user before LRU eviction runs.
   ///
-  /// Eviction removes the least-recently-written keys first using a per-user
-  /// index stored alongside fact payloads in the app cache store.
+  /// Successful reads update recency in memory. The next write for that user
+  /// persists the order and evicts the least recently used keys first.
   static const int maxEntriesPerUser = 512;
 }
