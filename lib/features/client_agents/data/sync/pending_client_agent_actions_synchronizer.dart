@@ -2,6 +2,7 @@ import 'dart:math' show min;
 
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
+import 'package:colmeia/features/client_agents/data/datasources/client_access_cache.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_local_datasource.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_remote_datasource.dart';
 import 'package:colmeia/features/client_agents/data/sync/pending_client_agent_actions_queue.dart';
@@ -64,22 +65,25 @@ class PendingClientAgentActionsSynchronizer {
               outcome: outcome,
             );
         }
-        await _reconcile(userId, view, outcome);
+        // A confirmed removal remains effective even if the queue cannot
+        // be saved. Reconcile successful attempts even if the purge fails.
+        final removed = type == PendingAgentActionType.removeAccess
+            ? [
+                for (final action in chunk)
+                  if (outcome.succeeded(action.id)) action.agentId,
+              ]
+            : const <String>[];
+        try {
+          if (removed.isNotEmpty) {
+            await _local.invalidateApprovedAgents(userId, removed);
+          }
+        } finally {
+          await _reconcile(userId, view, outcome);
+        }
       }
     }
 
     _logSummary(userId: userId, outcome: outcome);
-
-    if (outcome.successfulRemoveAccessAgentIds.isNotEmpty) {
-      await Future.wait(
-        outcome.successfulRemoveAccessAgentIds.map(
-          (agentId) => _local.clearApprovedAgentDetail(
-            userId: userId,
-            agentId: agentId,
-          ),
-        ),
-      );
-    }
 
     return outcome.build();
   }

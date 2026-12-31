@@ -2,6 +2,7 @@ import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/errors/repository_error_mapping.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
+import 'package:colmeia/features/client_agents/data/datasources/client_access_cache.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_local_datasource.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_remote_datasource.dart';
 import 'package:colmeia/features/client_agents/data/repositories/client_agents_repository_cache_support.dart';
@@ -325,13 +326,15 @@ class ClientAccessRequestsRepositoryImpl
       userId: userId,
       step: 'approvedAgents',
       run: () async {
-        final approved = await _remoteDataSource.fetchApprovedAgents(
-          query: ClientAgentsRepositoryCacheSupport.defaultRefreshQuery,
-        );
-        await _localDataSource.saveApprovedAgents(
-          userId: userId,
-          query: ClientAgentsRepositoryCacheSupport.defaultRefreshQuery,
-          payload: approved,
+        final approved = await ClientAccessCache.approved(userId).refresh(
+          fetch: () => _remoteDataSource.fetchApprovedAgents(
+            query: ClientAgentsRepositoryCacheSupport.defaultRefreshQuery,
+          ),
+          save: (payload) => _localDataSource.saveApprovedAgents(
+            userId: userId,
+            query: ClientAgentsRepositoryCacheSupport.defaultRefreshQuery,
+            payload: payload,
+          ),
         );
         await _cacheSupport.persistHubPresenceCacheFromProfiles(
           userId: userId,

@@ -1,5 +1,6 @@
 import 'package:colmeia/core/errors/app_result.dart';
 import 'package:colmeia/core/errors/repository_error_mapping.dart';
+import 'package:colmeia/features/client_agents/data/datasources/client_access_cache.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_local_datasource.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_remote_datasource.dart';
 import 'package:colmeia/features/client_agents/data/repositories/client_agents_repository_cache_support.dart';
@@ -154,18 +155,22 @@ class OwnerAgentsRepositoryImpl implements OwnerAgentsRepository {
       return Future.value(validation.failure!);
     }
     final trimmedAgentId = validation.trimmed;
+    final cache = ClientAccessCache.owner(userId, trimmedAgentId);
     return withRepositoryErrorMapping<List<OwnerApprovedClient>>(
       action: () async {
-        final remote = await _remoteDataSource
-            .fetchApprovedClientsForManagedAgent(agentId: trimmedAgentId);
-        await _localDataSource.saveOwnerApprovedClients(
-          userId: userId,
-          agentId: trimmedAgentId,
-          payload: remote,
+        final remote = await cache.refresh(
+          fetch: () => _remoteDataSource.fetchApprovedClientsForManagedAgent(
+            agentId: trimmedAgentId,
+          ),
+          save: (payload) => _localDataSource.saveOwnerApprovedClients(
+            userId: userId,
+            agentId: trimmedAgentId,
+            payload: payload,
+          ),
         );
         return mapOwnerApprovedClientsResponse(remote);
       },
-      cacheFallback: (_) async {
+      cacheFallback: (_) => cache.local(() async {
         final cached = await _localDataSource.readOwnerApprovedClients(
           userId: userId,
           agentId: trimmedAgentId,
@@ -174,7 +179,7 @@ class OwnerAgentsRepositoryImpl implements OwnerAgentsRepository {
           return null;
         }
         return mapOwnerApprovedClientsResponse(cached, isStaleCache: true);
-      },
+      }),
       fallbackMessage: 'Unable to load approved clients for managed agent',
       fallbackUserMessage: 'Could not load approved clients for this agent.',
       context: <String, Object?>{
@@ -212,6 +217,12 @@ class OwnerAgentsRepositoryImpl implements OwnerAgentsRepository {
         await _remoteDataSource.revokeManagedAgentClientAccess(
           agentId: trimmedAgentId,
           clientId: trimmedClientId,
+        );
+        await ClientAccessCache.owner(userId, trimmedAgentId).invalidate(
+          () => _localDataSource.clearOwnerApprovedClients(
+            userId: userId,
+            agentId: trimmedAgentId,
+          ),
         );
         return unit;
       },

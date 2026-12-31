@@ -96,6 +96,8 @@ void main() {
 
   setUp(() {
     local = _MockClientAgentsLocalDataSource();
+    when(() => local.clearApprovedAgentPages(userId: any(named: 'userId')))
+        .thenAnswer((_) async {});
     remote = _MockClientAgentsRemoteDataSource();
     repository = ClientAgentsRepositoryImpl(
       localDataSource: local,

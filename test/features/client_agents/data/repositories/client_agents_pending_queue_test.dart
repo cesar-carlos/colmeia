@@ -8,10 +8,12 @@ import 'package:colmeia/core/cache/indexed_db_app_cache_store.dart';
 import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_local_datasource.dart';
 import 'package:colmeia/features/client_agents/data/datasources/client_agents_remote_datasource.dart';
+import 'package:colmeia/features/client_agents/data/models/client_approved_agents_response_dto.dart';
 import 'package:colmeia/features/client_agents/data/models/client_request_access_response_dto.dart';
 import 'package:colmeia/features/client_agents/data/repositories/client_agents_repository_impl.dart';
 import 'package:colmeia/features/client_agents/data/sync/pending_client_agent_actions_synchronizer.dart';
 import 'package:colmeia/features/client_agents/domain/entities/client_agents_list_page_size.dart';
+import 'package:colmeia/features/client_agents/domain/entities/paginated_query.dart';
 import 'package:colmeia/features/client_agents/domain/entities/pending_agent_action.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +29,7 @@ class _Storage extends Fake implements AppCacheStore {
   final values = <String, String>{};
   bool dropWrites = false;
   bool throwOnWrite = false;
+  bool failPurge = false;
   Future<void> Function(String key)? onRead;
 
   @override
@@ -44,6 +47,20 @@ class _Storage extends Fake implements AppCacheStore {
 
   @override
   Future<void> removeString(String key) async => values.remove(key);
+
+  @override
+  Future<void> removeKeysWithPrefix(String prefix) async {
+    values.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
+  @override
+  Future<void> removeKeysWhere({
+    required String prefix,
+    required bool Function(String key) predicate,
+  }) async {
+    if (failPurge) throw StateError('storage unavailable');
+    values.removeWhere((key, _) => key.startsWith(prefix) && predicate(key));
+  }
 }
 
 void main() {
@@ -74,6 +91,57 @@ void main() {
     remote = _Remote();
     local = ClientAgentsLocalDataSource(storage);
     repo = repository(storage);
+  });
+
+  group('confirmed removal with a storage failure', () {
+    const page = PaginatedQuery(page: 2);
+    setUp(() async {
+      await local.saveApprovedAgents(
+        userId: user,
+        query: page,
+        payload: ClientApprovedAgentsResponseDto.fromJson({
+          'agentIds': ['a'],
+        }),
+      );
+    });
+
+    test(
+      'should invalidate pages even if the queue cannot be reconciled',
+      () async {
+        await repo.queueRemoveAccess(userId: user, agentIds: {'a'});
+        when(() => remote.removeAccess(agentIds: {'a'})).thenAnswer((_) async {
+          storage.dropWrites = true;
+          return {'a'};
+        });
+        final result = await repo.syncPendingActions(userId: user);
+        expect(result.exceptionOrNull(), isA<StorageFailure>());
+        expect(
+          await local.readApprovedAgents(userId: user, query: page),
+          isNull,
+        );
+      },
+    );
+
+    test('should retry a failed purge before serving offline data', () async {
+      storage.failPurge = true;
+      when(() => remote.fetchApprovedAgentDetailOrNull('a'))
+          .thenAnswer((_) async => null);
+      final result = await repo.probeApprovedAgentLink(
+        userId: user,
+        agentId: 'a',
+      );
+      expect(result.isError(), isTrue);
+      storage.failPurge = false;
+      when(() => remote.fetchApprovedAgents(query: page))
+          .thenThrow(StateError('offline'));
+      final offline = await repo.loadApprovedAgents(
+        userId: user,
+        query: page,
+        includeOnlineStatus: false,
+      );
+      expect(offline.isError(), isTrue);
+      expect(await local.readApprovedAgents(userId: user, query: page), isNull);
+    });
   });
 
   group('Concurrent pending actions', () {

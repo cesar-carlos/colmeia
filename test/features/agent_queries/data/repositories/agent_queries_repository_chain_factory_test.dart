@@ -15,6 +15,7 @@ import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execute
 import 'package:colmeia/features/agent_queries/domain/entities/agent_sql_execution_eligibility_evaluation.dart';
 import 'package:colmeia/features/agent_queries/domain/ports/agent_queries_cancel_scope.dart';
 import 'package:colmeia/features/agent_queries/domain/repositories/agent_sql_execution_eligibility_port.dart';
+import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -22,14 +23,32 @@ final class _FakeAgentQueriesRemoteDataSource
     implements AgentQueriesRemoteDataSource {
   int calls = 0;
   Completer<void>? pending;
+  bool unavailable = false;
+
+  Future<void> _dispatch() async {
+    calls++;
+    await pending?.future;
+    if (!unavailable) return;
+    final options = RequestOptions(path: '/sql');
+    throw DioException(
+      requestOptions: options,
+      type: DioExceptionType.badResponse,
+      response: Response<void>(
+        requestOptions: options,
+        statusCode: 503,
+        headers: Headers.fromMap({
+          'retry-after': ['1'],
+        }),
+      ),
+    );
+  }
 
   @override
   Future<Map<String, dynamic>> postSqlExecute(
     AgentSqlExecuteRequest request, {
     AgentQueriesCancelScope? cancelScope,
   }) async {
-    calls++;
-    await pending?.future;
+    await _dispatch();
     return const {
       'response': {
         'success': true,
@@ -50,7 +69,7 @@ final class _FakeAgentQueriesRemoteDataSource
     AgentSqlExecuteBatchRequest request, {
     AgentQueriesCancelScope? cancelScope,
   }) async {
-    calls++;
+    await _dispatch();
     return const <String, dynamic>{};
   }
 }
@@ -87,6 +106,35 @@ void main() {
   );
 
   for (final isBatch in [false, true]) {
+    test('counts one shared failure once (batch: $isBatch)', () async {
+      final remote = _FakeAgentQueriesRemoteDataSource()..unavailable = true;
+      final chain = AgentQueriesRepositoryChainFactory.build(
+        remoteDataSource: remote,
+        eligibility: _AllowingEligibility(),
+        maxCacheSize: 5,
+      );
+      Future<AppResult<Object>> load() => isBatch
+          ? chain.repository.executeSqlBatch(batch)
+          : chain.repository.executeSql(request);
+      final failures = await Future.wait(List.generate(5, (_) => load()));
+      expect(remote.calls, 1);
+      expect(chain.coalescingRepository.coalescedCount, 4);
+      for (final result in failures) {
+        expect(result.exceptionOrNull()?.context['httpStatusCode'], 503);
+      }
+      for (var i = 0; i < 4; i++) {
+        expect(
+          (await load()).exceptionOrNull()?.context['httpStatusCode'],
+          503,
+        );
+      }
+      expect(
+        (await load()).exceptionOrNull()?.context['circuitBreakerState'],
+        'open',
+      );
+      expect(remote.calls, 5);
+    });
+
     test(
       'deadline includes eligibility and prevents late dispatch (batch: $isBatch)',
       () {
@@ -125,6 +173,33 @@ void main() {
       },
     );
   }
+
+  test('a cache hit does not reset failures or require a probe', () async {
+    final remote = _FakeAgentQueriesRemoteDataSource();
+    final eligibility = _AllowingEligibility();
+    final repository = AgentQueriesRepositoryChainFactory.build(
+      remoteDataSource: remote,
+      eligibility: eligibility,
+      maxCacheSize: 5,
+      cacheTtl: const Duration(minutes: 1),
+    ).repository;
+    final other = request.copyWith(sql: 'SELECT 2');
+    expect((await repository.executeSql(request)).isSuccess(), isTrue);
+    remote.unavailable = true;
+    for (var i = 0; i < 5; i++) {
+      expect(
+        (await repository.executeSql(other))
+            .exceptionOrNull()
+            ?.context['httpStatusCode'],
+        503,
+      );
+      expect((await repository.executeSql(request)).isSuccess(), isTrue);
+    }
+    final blocked = await repository.executeSql(other);
+    expect(blocked.exceptionOrNull()?.context['circuitBreakerState'], 'open');
+    expect(remote.calls, 6);
+    expect(eligibility.calls, 12);
+  });
 
   test(
     'an expired parent or invalid budget never starts eligibility',
@@ -222,9 +297,9 @@ void main() {
       check(chain.decorators).deepEquals(<String>[
         'DeadlineAgentQueriesRepository',
         'GatedAgentQueriesRepository',
-        'CircuitBreakerAgentQueriesRepository',
         'CachingAgentQueriesRepository',
         'CoalescingAgentQueriesRepository',
+        'CircuitBreakerAgentQueriesRepository',
         'RetryingAgentQueriesRepository',
         'AdaptiveTimeoutAgentQueriesRepository',
         'MetricsAgentQueriesRepository',
@@ -249,9 +324,9 @@ void main() {
       check(chain.decorators).deepEquals(<String>[
         'DeadlineAgentQueriesRepository',
         'GatedAgentQueriesRepository',
-        'CircuitBreakerAgentQueriesRepository',
         'CachingAgentQueriesRepository',
         'CoalescingAgentQueriesRepository',
+        'CircuitBreakerAgentQueriesRepository',
         'RetryingAgentQueriesRepository',
         'AdaptiveTimeoutAgentQueriesRepository',
         'MetricsAgentQueriesRepository',

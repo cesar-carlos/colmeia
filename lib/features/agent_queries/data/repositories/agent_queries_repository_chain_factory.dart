@@ -81,8 +81,14 @@ abstract final class AgentQueriesRepositoryChainFactory {
       delegate: adaptiveTimeout,
     );
 
-    final coalescing = CoalescingAgentQueriesRepository(
+    // Only the final outcome of a shared execution reflects hub health.
+    // Cache hits and additional subscribers must never touch the circuit.
+    final circuitBreaker = CircuitBreakerAgentQueriesRepository(
       delegate: retrying,
+    );
+
+    final coalescing = CoalescingAgentQueriesRepository(
+      delegate: circuitBreaker,
     );
 
     final caching = CachingAgentQueriesRepository(
@@ -93,12 +99,8 @@ abstract final class AgentQueriesRepositoryChainFactory {
     );
     metrics.sqlCache = caching;
 
-    final circuitBreaker = CircuitBreakerAgentQueriesRepository(
-      delegate: caching,
-    );
-
     final gated = GatedAgentQueriesRepository(
-      delegate: circuitBreaker,
+      delegate: caching,
       eligibility: eligibility,
     );
 
@@ -112,9 +114,9 @@ abstract final class AgentQueriesRepositoryChainFactory {
       'DeadlineAgentQueriesRepository',
       if (scheduledSnapshots != null) 'ScheduledQuerySnapshots',
       'GatedAgentQueriesRepository',
-      'CircuitBreakerAgentQueriesRepository',
       'CachingAgentQueriesRepository',
       'CoalescingAgentQueriesRepository',
+      'CircuitBreakerAgentQueriesRepository',
       'RetryingAgentQueriesRepository',
       'AdaptiveTimeoutAgentQueriesRepository',
       'MetricsAgentQueriesRepository',

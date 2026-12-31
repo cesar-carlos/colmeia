@@ -607,6 +607,31 @@ void main() {
     );
 
     test(
+      'a late batch cannot replace another batch for the same link',
+      () async {
+        Future<Map<String, String>> batch() =>
+            repository.readMany(userId: userId, agentIds: [agentId]);
+        final first = batch();
+        await started.future;
+        when(() => remote.fetchClientAgentToken(agentId: agentId)).thenAnswer(
+          (_) async => const ClientAgentTokenResponseDto(
+            agentId: agentId,
+            clientToken: 'current',
+          ),
+        );
+        expect(await batch(), {agentId: 'current'});
+        pending.complete(old);
+        expect(await first, isEmpty);
+        expect(
+          await localStore.read(userId: userId, agentId: agentId),
+          'current',
+        );
+        expect(await batch(), {agentId: 'current'});
+        verify(() => remote.fetchClientAgentToken(agentId: agentId)).called(2);
+      },
+    );
+
+    test(
       'should protect a newer batch hydration against a late single GET',
       () async {
         final reading = repository.getToken(userId: userId, agentId: agentId);

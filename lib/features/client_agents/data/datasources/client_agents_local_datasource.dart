@@ -21,6 +21,8 @@ class ClientAgentsLocalDataSource {
   ClientAgentsLocalDataSource(this._cacheStore);
 
   final AppCacheStore _cacheStore;
+  // Keep failed removals blocked until the store confirms the purge.
+  final _pendingPurges = <String>{};
 
   Future<PaginatedAgentCatalogResponseDto?> readCatalog({
     required String userId,
@@ -88,6 +90,7 @@ class ClientAgentsLocalDataSource {
         search: search,
         status: status,
       ),
+      pagePrefix: _approvedPrefix(userId),
     );
     if (json == null) {
       return null;
@@ -110,6 +113,7 @@ class ClientAgentsLocalDataSource {
         status: status,
       ),
       payload.toJson(),
+      pagePrefix: _approvedPrefix(userId),
     );
   }
 
@@ -136,7 +140,35 @@ class ClientAgentsLocalDataSource {
     required String userId,
     required String agentId,
   }) {
-    return _cacheStore.removeString(_detailKey(userId, agentId));
+    return _purgeAccess(_detailKey(userId, agentId));
+  }
+
+  static final RegExp _pageWindow = RegExp(r'\d+_s\d+_q');
+
+  Future<void> clearApprovedAgentPages({required String userId}) {
+    return _purgeAccess(_approvedPrefix(userId), pages: true);
+  }
+
+  Future<void> clearOwnerApprovedClients({
+    required String userId,
+    required String agentId,
+  }) {
+    return _purgeAccess(_ownerApprovedClientsKey(userId, agentId));
+  }
+
+  Future<void> _purgeAccess(String key, {bool pages = false}) async {
+    _pendingPurges.add(key);
+    if (pages) {
+      // A different user id can itself start with "<userId>_p".
+      await _cacheStore.purgeMatching(
+        key,
+        predicate: (candidate) =>
+            _pageWindow.matchAsPrefix(candidate, key.length) != null,
+      );
+    } else {
+      await _cacheStore.purgeKey(key);
+    }
+    _pendingPurges.remove(key);
   }
 
   Future<ClientAccessRequestsResponseDto?> readAccessRequests({
@@ -359,7 +391,13 @@ class ClientAgentsLocalDataSource {
     }
   }
 
-  Future<Map<String, dynamic>?> _readMap(String key) async {
+  Future<Map<String, dynamic>?> _readMap(
+    String key, {
+    String? pagePrefix,
+  }) async {
+    if (_pendingPurges.contains(pagePrefix ?? key)) {
+      await _purgeAccess(pagePrefix ?? key, pages: pagePrefix != null);
+    }
     final raw = await _cacheStore.getString(key);
     if (raw == null || raw.isEmpty) {
       return null;
@@ -393,7 +431,14 @@ class ClientAgentsLocalDataSource {
     }
   }
 
-  Future<void> _writeMap(String key, Map<String, Object?> data) {
+  Future<void> _writeMap(
+    String key,
+    Map<String, Object?> data, {
+    String? pagePrefix,
+  }) async {
+    if (_pendingPurges.contains(pagePrefix ?? key)) {
+      await _purgeAccess(pagePrefix ?? key, pages: pagePrefix != null);
+    }
     return _cacheStore.putString(
       key: key,
       value: jsonEncode(data),
@@ -410,6 +455,9 @@ class ClientAgentsLocalDataSource {
         '${userId}_p${query.page}_s${query.pageSize}_q$normalizedSearch';
   }
 
+  String _approvedPrefix(String userId) =>
+      '${AppKvCacheKeyPrefixes.clientAgentsApproved}${userId}_p';
+
   String _approvedKey({
     required String userId,
     required PaginatedQuery query,
@@ -418,8 +466,7 @@ class ClientAgentsLocalDataSource {
   }) {
     final normalizedSearch = _normalizeOptionalSegment(search);
     final normalizedStatus = _normalizeOptionalSegment(status);
-    return '${AppKvCacheKeyPrefixes.clientAgentsApproved}'
-        '${userId}_p${query.page}_s${query.pageSize}_q$normalizedSearch'
+    return '${_approvedPrefix(userId)}${query.page}_s${query.pageSize}_q$normalizedSearch'
         '_st$normalizedStatus';
   }
 
