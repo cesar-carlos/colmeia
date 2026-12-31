@@ -1,3 +1,4 @@
+import 'package:colmeia/core/errors/app_failure.dart';
 import 'package:colmeia/features/pwa/application/pwa_package_service.dart';
 import 'package:colmeia/features/user_context/application/usecases/clear_active_store_use_case.dart';
 import 'package:colmeia/features/user_context/application/usecases/load_current_user_context_use_case.dart';
@@ -26,7 +27,13 @@ void registerInjectorUserContext(GetIt getIt) {
               ).toEntity();
             }
           }
-          return null;
+          // Null delegates to the remote datasource. A disconnected client
+          // must explicitly report unavailable data instead.
+          throw const ValidationFailure(
+            message: 'offline_data_unavailable',
+            userMessage:
+                'Conecte-se para atualizar os dados de acesso offline.',
+          );
         },
       ),
     )

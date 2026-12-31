@@ -205,8 +205,13 @@ class PwaPackageService {
         checkCancelled();
         if (ifStale) {
           final current = await read(user, agent);
+          checkCancelled();
+          final reference = _clock();
           if (current != null &&
-              _clock().toUtc().difference(current.savedAt) <
+              current.covers(reference) &&
+              current.authorization.permits(user, agent, reference) &&
+              !current.savedAt.isAfter(reference) &&
+              reference.difference(current.savedAt) <
                   const Duration(minutes: 15)) {
             return;
           }
@@ -221,7 +226,7 @@ class PwaPackageService {
         }
         final now = _clock();
         final end = DateTime(now.year, now.month, now.day);
-        final start = DateTime(end.year, end.month, end.day - 29);
+        final start = OfflinePackage.startFor(end);
         onProgress?.call(OfflineDownloadStage.downloading);
         final datasets = await _loader(user, agent, start, end, scope);
         checkCancelled();
@@ -235,38 +240,47 @@ class PwaPackageService {
         }
         onProgress?.call(OfflineDownloadStage.saving);
         checkCancelled();
-        final previous = await read(user, agent);
-        checkCancelled();
-        await store.publish(
-          OfflinePackage(
-            authorization: authorization,
-            agentId: agent,
-            savedAt: _clock().toUtc(),
-            periodStart: start,
-            periodEnd: end,
-            datasets: datasets,
-          ),
+        final package = OfflinePackage(
+          authorization: authorization,
+          agentId: agent,
+          savedAt: _clock().toUtc(),
+          periodStart: start,
+          periodEnd: end,
+          datasets: datasets,
         );
-        try {
-          await _selectPublished(user, agent, checkCancelled);
-        } on Object catch (error, stackTrace) {
-          if (previous != null && !purged()) {
-            await store.publish(previous);
-            if (purged()) {
-              await store.remove(user, agent);
-            }
-          } else {
-            await store.remove(user, agent);
+        void checkPublication() {
+          checkCancelled();
+          if (!authorization.permits(user, agent, _clock())) {
+            throw const OfflinePackageException(
+              OfflinePackageIssue.authorizationExpired,
+            );
           }
-          if (error is OfflinePackageException) rethrow;
-          AppLogger.warning(
-            'Unable to save offline store selection',
-            error: error,
-            stackTrace: stackTrace,
+        }
+
+        try {
+          await store.publish(
+            package,
+            beforeCommit: checkPublication,
+            onPublished: () async {
+              try {
+                await _selectPublished(user, agent, checkPublication);
+              } on OfflinePackageException {
+                rethrow;
+              } on Object catch (error, stackTrace) {
+                AppLogger.warning(
+                  'Unable to save offline store selection',
+                  error: error,
+                  stackTrace: stackTrace,
+                );
+                throw const OfflinePackageException(
+                  OfflinePackageIssue.storageUnavailable,
+                );
+              }
+            },
           );
-          throw const OfflinePackageException(
-            OfflinePackageIssue.storageUnavailable,
-          );
+        } on Object {
+          if (purged()) await store.remove(user, agent);
+          rethrow;
         }
         published = true;
         if (!purged()) _removing.remove((user, agent));
