@@ -6,7 +6,11 @@ import 'package:idb_shim/idb.dart';
 
 /// Reads committed values directly so separate browser tabs share invalidation.
 class IndexedDbAppCacheStore
-    implements CheckedAppCacheStore, BatchAppCacheStore, CheckedCachePurge {
+    implements
+        CheckedBatchCacheWriter,
+        BatchAppCacheStore,
+        CheckedCachePurge,
+        CacheKeyReader {
   IndexedDbAppCacheStore(IdbFactory factory)
     : _factoryProvider = (() => factory);
 
@@ -96,6 +100,17 @@ class IndexedDbAppCacheStore
     await _transaction<Object>(
       idbModeReadWrite,
       (store) => store.put(value, key),
+    );
+  }
+
+  @override
+  Future<void> putStringsOrThrow(Map<String, String> values) async {
+    if (values.isEmpty) return;
+    await _transaction<List<Object>>(
+      idbModeReadWrite,
+      (store) => Future.wait([
+        for (final entry in values.entries) store.put(entry.value, entry.key),
+      ]),
     );
   }
 
@@ -209,15 +224,27 @@ class IndexedDbAppCacheStore
     );
   }
 
+  @override
+  Future<List<String>> keysWithPrefix(String prefix) => _transaction(
+    idbModeReadOnly,
+    (store) => _matchingKeys(store, prefix),
+  );
+
+  Future<List<String>> _matchingKeys(ObjectStore store, String prefix) async =>
+      (await store.getAllKeys(_prefixRange(prefix)))
+          .whereType<String>()
+          .where((key) => key.startsWith(prefix))
+          .toList(growable: false);
+
   Future<void> _deleteMatching(
     ObjectStore store,
     String prefix,
     bool Function(String key) predicate,
   ) async {
-    final keys = (await store.getAllKeys(_prefixRange(prefix)))
-        .whereType<String>()
-        .where((key) => key.startsWith(prefix) && predicate(key))
-        .toList(growable: false);
+    final keys = (await _matchingKeys(
+      store,
+      prefix,
+    )).where(predicate).toList(growable: false);
     await Future.wait(keys.map(store.delete));
   }
 

@@ -358,30 +358,44 @@ void main() {
         );
       }
 
-      test(
-        'should not evict a bad cached payload when access fails with ${failure.message}',
-        () async {
-          final filter = await seed(1, []);
-          final key = keyFor(filter, 1);
-          await cachingRepo.factsStore.writePayload(
-            storageKey: key,
-            payload: [1, 2, 3],
-            schemaVersion: strategy.schemaVersion,
-          );
-          delegate.failures[1] = failure;
-          final result = await cachingRepo.load(
-            userId: 'u1',
-            agentId: 'a1',
-            filter: filter,
-          );
-          expect(result.exceptionOrNull(), same(failure));
-          expect(await cachingRepo.factsStore.readPayload(storageKey: key), [
-            1,
-            2,
-            3,
-          ]);
-        },
-      );
+      for (final batch in [true, false]) {
+        test(
+          'should not evict a bad cached payload when access fails with ${failure.message} (batch: $batch)',
+          () async {
+            if (batch) {
+              when(() => agentQueries.executeSqlBatch(any()))
+                  .thenAnswer((_) async => Failure(failure));
+            } else {
+              cachingRepo = CachingResumoTotalDiarioVendasRepositoryImpl(
+                delegate: delegate,
+                factsStore: memoryAgentQueryFactsStore(),
+                clock: () => clock,
+                useExecuteBatchForBuckets: false,
+              );
+            }
+            final filter = await seed(1, []);
+            final key = keyFor(filter, 1);
+            await cachingRepo.factsStore.writePayload(
+              storageKey: key,
+              payload: [1, 2, 3],
+              schemaVersion: strategy.schemaVersion,
+            );
+            delegate.failures[1] = failure;
+            final result = await cachingRepo.load(
+              userId: 'u1',
+              agentId: 'a1',
+              filter: filter,
+            );
+            expect(result.exceptionOrNull(), same(failure));
+            expect(delegate.loadCount, batch ? 0 : 1);
+            expect(await cachingRepo.factsStore.readPayload(storageKey: key), [
+              1,
+              2,
+              3,
+            ]);
+          },
+        );
+      }
     }
   });
 

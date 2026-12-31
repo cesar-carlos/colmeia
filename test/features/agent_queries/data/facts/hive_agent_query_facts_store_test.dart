@@ -18,61 +18,161 @@ class _Factory extends Mock implements IdbFactory {}
 
 class _Database extends Mock implements Database {}
 
+class _FailingBatchCache extends IndexedDbAppCacheStore {
+  _FailingBatchCache() : super(newIdbFactoryMemory());
+
+  String? failedKey;
+  final sizes = <int>[];
+
+  @override
+  Future<void> putStringsOrThrow(Map<String, String> values) async {
+    sizes.add(values.length);
+    if (values.containsKey(failedKey)) throw StateError('batch failed');
+    await super.putStringsOrThrow(values);
+  }
+
+  @override
+  Future<void> putStringOrThrow({required String key, required String value}) {
+    if (key == failedKey) throw StateError('write failed');
+    return super.putStringOrThrow(key: key, value: value);
+  }
+}
+
 void main() {
   group('HiveAgentQueryFactsStore', () {
-    group('bounded reads', () {
+    group('bounded transactions', () {
       final keys = List.generate(365, (day) => 'user:a:dailySales:$day');
       final metrics = AgentQueryFactsStoreMetrics.instance;
       setUp(metrics.reset);
       tearDown(metrics.reset);
 
+      const box = IndexedDbAppCacheStore.objectStoreName;
+      Future<(_Database, HiveAgentQueryFactsStore)> openStore() async {
+        final backend = kIsWeb
+            ? idbFactoryWeb.sandbox(
+                path: 'fact-test-${DateTime.now().microsecondsSinceEpoch}',
+              )
+            : newIdbFactoryMemory();
+        addTearDown(
+          () => backend.deleteDatabase(IndexedDbAppCacheStore.databaseName),
+        );
+        final database = await backend.open(
+          IndexedDbAppCacheStore.databaseName,
+          onUpgradeNeeded: (event) => event.database.createObjectStore(box),
+        );
+        addTearDown(database.close);
+        final db = _Database();
+        when(() => db.objectStoreNames).thenReturn(database.objectStoreNames);
+        when(() => db.onVersionChange)
+            .thenAnswer((_) => database.onVersionChange);
+        when(() => db.transaction(box, idbModeReadOnly))
+            .thenAnswer((_) => database.transaction(box, idbModeReadOnly));
+        when(() => db.transaction(box, idbModeReadWrite))
+            .thenAnswer((_) => database.transaction(box, idbModeReadWrite));
+        final factory = _Factory();
+        when(
+          () => factory.open(
+            any(),
+            onUpgradeNeeded: any(named: 'onUpgradeNeeded'),
+          ),
+        ).thenAnswer((_) async => db);
+        final cache = IndexedDbAppCacheStore(factory);
+        addTearDown(cache.close);
+        return (db, HiveAgentQueryFactsStore(cache));
+      }
+
+      test(
+        'should commit 365 daily facts in twelve batches plus one index write',
+        () async {
+          final (db, store) = await openStore();
+          final prefix = AgentQueryFactsKeyPrefix.forUser('year');
+          final daily = [for (final key in keys) '$prefix$key'];
+
+          await store.writePayloads([
+            for (var i = 0; i < daily.length; i++)
+              (storageKey: daily[i], payload: [i % 256], schemaVersion: 1),
+          ]);
+
+          verify(() => db.transaction(box, idbModeReadWrite)).called(13);
+          expect(metrics.writes, 365);
+          expect(await store.readPayloadsForKeys(storageKeys: daily), {
+            for (var i = 0; i < daily.length; i++) daily[i]: [i % 256],
+          });
+        },
+      );
+
+      test(
+        'should confirm only the last value per key in IndexedDB batch order',
+        () async {
+          final cache = IndexedDbAppCacheStore(newIdbFactoryMemory());
+          addTearDown(cache.close);
+          final store = HiveAgentQueryFactsStore(cache, maxEntriesPerUser: 2);
+          final prefix = AgentQueryFactsKeyPrefix.forUser('duplicate');
+          final a = '${prefix}a:dailySales:1';
+          final b = '${prefix}a:dailySales:2';
+          final c = '${prefix}a:dailySales:3';
+          await store.writePayloads([
+            (storageKey: a, payload: [1], schemaVersion: 1),
+            (storageKey: b, payload: [2], schemaVersion: 1),
+            (storageKey: a, payload: [3], schemaVersion: 1),
+            (storageKey: c, payload: [4], schemaVersion: 1),
+          ]);
+
+          expect(metrics.writes, 3);
+          expect(await store.readPayloadsForKeys(storageKeys: [a, b, c]), {
+            a: [3],
+            c: [4],
+          });
+        },
+      );
+
+      test(
+        'should isolate unconfirmed refreshes when an IndexedDB batch fails',
+        () async {
+          final cache = _FailingBatchCache();
+          addTearDown(cache.close);
+          final store = HiveAgentQueryFactsStore(cache);
+          final prefix = AgentQueryFactsKeyPrefix.forUser('batch');
+          final daily = [for (final key in keys.take(66)) '$prefix$key'];
+          final stale = daily[33];
+          await store.writePayload(
+            storageKey: stale,
+            payload: [1],
+            schemaVersion: 1,
+          );
+          cache.failedKey = stale;
+          metrics.reset();
+
+          await expectLater(
+            store.writePayloads([
+              for (final key in daily)
+                (storageKey: key, payload: [2], schemaVersion: 1),
+            ], refresh: true),
+            throwsStateError,
+          );
+
+          expect(cache.sizes, [32, 32, 2]);
+          expect(metrics.writes, 65);
+          expect(await cache.getStringOrThrow(stale), isNull);
+          expect(
+            jsonDecode((await cache.getStringOrThrow('${prefix}__lru_v1'))!),
+            daily.where((key) => key != stale).toList(),
+          );
+          expect(await store.readPayloadsForKeys(storageKeys: daily), {
+            for (final key in daily)
+              if (key != stale) key: [2],
+          });
+        },
+      );
+
       test(
         'a year of daily facts uses twelve read transactions in IndexedDB',
         () async {
-          const box = IndexedDbAppCacheStore.objectStoreName;
-          final backend = kIsWeb
-              ? idbFactoryWeb.sandbox(
-                  path: 'fact-test-${DateTime.now().microsecondsSinceEpoch}',
-                )
-              : newIdbFactoryMemory();
-          addTearDown(
-            () => backend.deleteDatabase(IndexedDbAppCacheStore.databaseName),
-          );
-          final database = await backend.open(
-            IndexedDbAppCacheStore.databaseName,
-            onUpgradeNeeded: (event) => event.database.createObjectStore(box),
-          );
-          addTearDown(database.close);
-          final seed = database.transaction(box, idbModeReadWrite);
-          final data = seed.objectStore(box);
-          for (final day in [0, 31, 32, 364]) {
-            await data.put(
-              jsonEncode(
-                AgentQueryFactsEnvelope(
-                  schemaVersion: 1,
-                  payloadBase64: base64Encode([day % 256]),
-                ).toJson(),
-              ),
-              keys[day],
-            );
-          }
-          await seed.completed;
-          final db = _Database();
-          when(() => db.objectStoreNames).thenReturn(database.objectStoreNames);
-          when(() => db.onVersionChange)
-              .thenAnswer((_) => database.onVersionChange);
-          when(() => db.transaction(box, idbModeReadOnly))
-              .thenAnswer((_) => database.transaction(box, idbModeReadOnly));
-          final factory = _Factory();
-          when(
-            () => factory.open(
-              any(),
-              onUpgradeNeeded: any(named: 'onUpgradeNeeded'),
-            ),
-          ).thenAnswer((_) async => db);
-          final cache = IndexedDbAppCacheStore(factory);
-          addTearDown(cache.close);
-          final store = HiveAgentQueryFactsStore(cache);
+          final (db, store) = await openStore();
+          await store.writePayloads([
+            for (final day in [0, 31, 32, 364])
+              (storageKey: keys[day], payload: [day % 256], schemaVersion: 1),
+          ]);
 
           final hits = await store.readPayloadsForKeys(
             storageKeys: keys,
@@ -152,6 +252,65 @@ void main() {
         memory.reads.clear();
         memory.writes.clear();
       });
+
+      test('should never evict another user through a damaged index', () async {
+        final foreign = '${other}a:dailySales:1';
+        await write([foreign]);
+        await memory.putString(
+          key: index,
+          value: jsonEncode([foreign, a, b, c]),
+        );
+        await write([d]);
+        expect(await store.readPayload(storageKey: foreign), [1]);
+        expect(jsonDecode((await memory.getString(index))!), [b, c, d]);
+      });
+
+      test('should preserve recency when the index read fails once', () async {
+        await store.readPayload(storageKey: a);
+        memory.failNextRead = index;
+        await write([d]);
+        expect(jsonDecode((await memory.getString(index))!), [c, a, d]);
+        expect(await memory.getString(b), isNull);
+      });
+
+      for (final damaged in [
+        null,
+        'broken',
+        jsonEncode([b, c]),
+      ]) {
+        test(
+          'should recover orphan facts on reopening with index $damaged',
+          () async {
+            if (damaged == null) {
+              await memory.removeString(index);
+            } else {
+              await memory.putString(key: index, value: damaged);
+            }
+            store = HiveAgentQueryFactsStore(memory, maxEntriesPerUser: 3);
+            await write([d]);
+            expect(jsonDecode((await memory.getString(index))!), [b, c, d]);
+            expect(await memory.getString(a), isNull);
+          },
+        );
+      }
+
+      test(
+        'should reconcile orphan writes after index persistence fails',
+        () async {
+          memory.failedWriteKey = index;
+          await expectLater(write([d]), throwsStateError);
+          memory.failedWriteKey = null;
+          await write([a]);
+          final retained = await store.readPayloadsForKeys(
+            storageKeys: [a, b, c, d],
+          );
+          expect(retained, hasLength(3));
+          expect(
+            jsonDecode((await memory.getString(index))!),
+            unorderedEquals(retained.keys),
+          );
+        },
+      );
 
       test('should keep a frequently read fact without extra index I/O or invalidating prefetch', () async {
         final revision = store.readRevision;

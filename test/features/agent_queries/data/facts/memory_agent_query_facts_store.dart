@@ -7,6 +7,7 @@ import 'package:colmeia/features/agent_queries/domain/cache/agent_query_facts_st
 /// In-memory [AppCacheStore] for facts-store unit tests.
 final class MemoryAppCacheStore implements CheckedAppCacheStore {
   String? failedWriteKey;
+  String? failNextRead;
   final reads = <String>[];
   final writes = <String>[];
   final Map<String, String> _entries = <String, String>{};
@@ -16,12 +17,22 @@ final class MemoryAppCacheStore implements CheckedAppCacheStore {
 
   @override
   Future<String?> getString(String key) async {
+    if (key == failNextRead) {
+      failNextRead = null;
+      return null;
+    }
     reads.add(key);
     return _entries[key];
   }
 
   @override
-  Future<String?> getStringOrThrow(String key) => getString(key);
+  Future<String?> getStringOrThrow(String key) async {
+    if (key == failNextRead) {
+      failNextRead = null;
+      throw StateError('storage unavailable');
+    }
+    return getString(key);
+  }
 
   @override
   Future<void> putStringOrThrow({

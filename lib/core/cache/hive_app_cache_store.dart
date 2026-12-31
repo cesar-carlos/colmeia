@@ -2,7 +2,8 @@ import 'package:colmeia/core/cache/app_cache_store.dart';
 import 'package:colmeia/core/logging/app_logger.dart';
 import 'package:hive_ce/hive_ce.dart';
 
-class HiveAppCacheStore implements CheckedAppCacheStore, CheckedCachePurge {
+class HiveAppCacheStore
+    implements CheckedAppCacheStore, CheckedCachePurge, CacheKeyReader {
   HiveAppCacheStore(this._box);
 
   final Box<String> _box;
@@ -23,6 +24,12 @@ class HiveAppCacheStore implements CheckedAppCacheStore, CheckedCachePurge {
       throw StateError('Hive deletion was not confirmed');
     }
   }
+
+  @override
+  Future<List<String>> keysWithPrefix(String prefix) async => _box.keys
+      .whereType<String>()
+      .where((key) => key.startsWith(prefix))
+      .toList(growable: false);
 
   @override
   Future<void> removeKeysWhereOrThrow({

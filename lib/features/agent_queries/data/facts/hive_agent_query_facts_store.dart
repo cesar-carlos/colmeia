@@ -20,13 +20,14 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
            maxEntriesPerUser ?? AgentQueryFactsStoreLimits.maxEntriesPerUser;
 
   static const String _lruIndexSuffix = '__lru_v1';
-  static const _readBatchSize = 32;
+  static const _batchSize = 32;
 
   final AppCacheStore _cacheStore;
   final int _maxEntriesPerUser;
   // Fold successful reads into the next index write. A hit must not incur
   // storage I/O for retention or invalidate a payload prefetched by the caller.
   final _recentReads = <String, Set<String>>{};
+  final _reconciledUsers = <String>{};
   // A failed replacement must not expose the previous value if cleanup
   // also fails. A confirmed delete or write makes the key readable again.
   final _unconfirmed = <String>{};
@@ -71,6 +72,7 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     _current.matches = (_) => true;
     _current = _Invalidation();
     _recentReads.clear();
+    _reconciledUsers.clear();
     _revision++;
     return _mutationTail;
   }
@@ -197,8 +199,8 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     final guard = _current;
     if (_pendingMutations != 0) await _mutationTail;
     final result = <String, List<int>>{};
-    for (var start = 0; start < storageKeys.length; start += _readBatchSize) {
-      final end = math.min(start + _readBatchSize, storageKeys.length);
+    for (var start = 0; start < storageKeys.length; start += _batchSize) {
+      final end = math.min(start + _batchSize, storageKeys.length);
       final keys = storageKeys.sublist(start, end);
       final raw = await _readBatch(keys);
       // Request order, including repeated keys, determines LRU and metrics.
@@ -307,15 +309,7 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
       for (final key in removals) {
         await discard(key);
       }
-      for (final write in pending) {
-        final key = write.storageKey;
-        try {
-          await _writeFact(write);
-        } on Object catch (error, stack) {
-          firstFailure ??= (error, stack);
-          await discard(key);
-          continue;
-        }
+      void confirmed(String key) {
         _unconfirmed.remove(key);
         AgentQueryFactsStoreMetrics.instance.writes++;
         final userId = _userIdFromStorageKey(key);
@@ -325,13 +319,54 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
             ..add(key);
         }
       }
+
+      final cache = _cacheStore;
+      for (var start = 0; start < pending.length; start += _batchSize) {
+        final end = math.min(start + _batchSize, pending.length);
+        final batch = pending.getRange(start, end);
+        if (cache is CheckedBatchCacheWriter && end - start > 1) {
+          try {
+            final values = <String, String>{};
+            for (final write in batch) {
+              // The last occurrence determines both the value and recency.
+              values.remove(write.storageKey);
+              values[write.storageKey] = _encodeFact(write);
+            }
+            await cache.putStringsOrThrow(values);
+            values.keys.forEach(confirmed);
+            continue;
+          } on Object catch (error, stack) {
+            // Isolate a bad record without losing the rest of the batch.
+            AppLogger.warning(
+              'Query fact batch failed; retrying individual writes',
+              error: error,
+              stackTrace: stack,
+            );
+          }
+        }
+        for (final write in batch) {
+          final key = write.storageKey;
+          try {
+            await _putChecked(key, _encodeFact(write));
+            confirmed(key);
+          } on Object catch (error, stack) {
+            firstFailure ??= (error, stack);
+            await discard(key);
+          }
+        }
+      }
       // Keep successful siblings in the index even when the batch failed.
       for (final userId in {...writtenByUser.keys, ...removedByUser.keys}) {
-        await _recordWritesAndEvict(
-          userId,
-          writtenByUser[userId] ?? const {},
-          removedByUser[userId] ?? const {},
-        );
+        try {
+          await _recordWritesAndEvict(
+            userId,
+            writtenByUser[userId] ?? const {},
+            removedByUser[userId] ?? const {},
+          );
+        } on Object catch (error, stack) {
+          _reconciledUsers.remove(userId);
+          firstFailure ??= (error, stack);
+        }
       }
       if (firstFailure case (final error, final stack)) {
         Error.throwWithStackTrace(error, stack);
@@ -339,13 +374,15 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     });
   }
 
-  Future<void> _writeFact(AgentQueryFactWrite write) async {
-    final key = write.storageKey;
+  String _encodeFact(AgentQueryFactWrite write) {
     final envelope = AgentQueryFactsEnvelope(
       schemaVersion: write.schemaVersion,
       payloadBase64: AgentQueryFactsEnvelope.encodePayloadBase64(write.payload),
     );
-    final value = jsonEncode(envelope.toJson());
+    return jsonEncode(envelope.toJson());
+  }
+
+  Future<void> _putChecked(String key, String value) async {
     final cache = _cacheStore;
     if (cache is CheckedAppCacheStore) {
       await cache.putStringOrThrow(key: key, value: value);
@@ -421,7 +458,10 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     Set<String> writes,
     Set<String> removals,
   ) async {
-    final orderedKeys = <String>{...await _readLruIndex(userId)};
+    final orderedKeys = await _readLruIndex(
+      userId,
+      reconcile: writes.isNotEmpty,
+    );
     final previousLength = orderedKeys.length;
     orderedKeys.removeAll(removals);
     if (writes.isEmpty && previousLength == orderedKeys.length) return;
@@ -438,29 +478,71 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
 
     final excess = math.max(0, orderedKeys.length - _maxEntriesPerUser);
     for (final key in orderedKeys.take(excess)) {
-      await _cacheStore.removeString(key);
+      final cache = _cacheStore;
+      if (cache is CheckedCachePurge) {
+        await cache.removeStringOrThrow(key);
+      } else {
+        await cache.removeString(key);
+      }
       AgentQueryFactsStoreMetrics.instance.evictions++;
     }
-    await _cacheStore.putString(
-      key: _lruIndexKey(userId),
-      value: jsonEncode(orderedKeys.skip(excess).toList(growable: false)),
+    await _putChecked(
+      _lruIndexKey(userId),
+      jsonEncode(orderedKeys.skip(excess).toList(growable: false)),
     );
+    if (writes.isNotEmpty) _reconciledUsers.add(userId);
   }
 
-  Future<List<String>> _readLruIndex(String userId) async {
-    final raw = await _cacheStore.getString(_lruIndexKey(userId));
-    if (raw == null || raw.isEmpty) {
-      return <String>[];
-    }
+  Future<String?> _readIndexValue(String key) async {
+    final cache = _cacheStore;
+    if (cache is! CheckedAppCacheStore) return cache.getString(key);
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! List<dynamic>) {
-        return <String>[];
-      }
-      return decoded.whereType<String>().toList(growable: true);
-    } on Object {
-      return <String>[];
+      return await cache.getStringOrThrow(key);
+    } on Object catch (error, stack) {
+      AppLogger.warning(
+        'Query fact index read failed; retrying before updating retention',
+        error: error,
+        stackTrace: stack,
+      );
+      return cache.getStringOrThrow(key);
     }
+  }
+
+  Future<Set<String>> _readLruIndex(
+    String userId, {
+    bool reconcile = false,
+  }) async {
+    final prefix = AgentQueryFactsKeyPrefix.forUser(userId);
+    final index = _lruIndexKey(userId);
+    final raw = await _readIndexValue(index);
+    final ordered = <String>{};
+    var valid = false;
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          ordered.addAll(
+            decoded.whereType<String>().where(
+              (key) => key.startsWith(prefix) && key != index,
+            ),
+          );
+          valid = ordered.length == decoded.length;
+        }
+      } on FormatException {
+        // Rebuild from keys below without reading fact payloads.
+      }
+    }
+    if (!valid) _reconciledUsers.remove(userId);
+    if (!reconcile || _reconciledUsers.contains(userId)) return ordered;
+
+    // Repair interrupted writes once per user on reopening, or after index
+    // damage. Unknown ages go first, retaining the order of known facts.
+    final actual = (await _cacheStore.listCacheKeys(prefix)).toSet()
+      ..remove(index);
+    ordered.retainAll(actual);
+    return actual
+      ..removeAll(ordered)
+      ..addAll(ordered);
   }
 
   Future<void> _removeFromLruIndex({
@@ -474,10 +556,14 @@ final class HiveAgentQueryFactsStore implements AgentQueryFactsStore {
     final previousLength = orderedKeys.length;
     orderedKeys.removeWhere(matches);
     if (previousLength == orderedKeys.length) return;
-    await _cacheStore.putString(
-      key: _lruIndexKey(userId),
-      value: jsonEncode(orderedKeys),
-    );
+    final key = _lruIndexKey(userId);
+    final value = jsonEncode(orderedKeys.toList(growable: false));
+    final cache = _cacheStore;
+    if (cache is CheckedAppCacheStore) {
+      await cache.putStringOrThrow(key: key, value: value);
+    } else {
+      await cache.putString(key: key, value: value);
+    }
   }
 
   String _lruIndexKey(String userId) {

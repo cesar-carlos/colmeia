@@ -609,6 +609,61 @@ void main() {
       );
     }
 
+    for (final keepMiddle in [false, true]) {
+      test(
+        'should coalesce damaged days around valid cache hits (keep middle: $keepMiddle)',
+        () async {
+          final delegate = _RangeAwareDelegate();
+          final repository = CachingResumoTotalDiarioVendasRepositoryImpl(
+            delegate: delegate,
+            factsStore: cachingRepo.factsStore,
+            clock: () => clock,
+          );
+          final filter = ResumoTotalDiarioVendasFilter(
+            dataVendaInicio: DateTime(2026, 5),
+            dataVendaFim: DateTime(2026, 5, 10),
+          );
+          final fifth = strategy.encodePayload([
+            ResumoTotalDiarioVendasRow(
+              codEmpresa: 1,
+              codFilial: 1,
+              dataVenda: DateTime(2026, 5, 5),
+              qtdVendas: 99,
+              valorTotalDiarioVenda: 99,
+            ),
+          ]);
+          await repository.factsStore.writePayloads([
+            for (var day = 1; day <= 10; day++)
+              (
+                storageKey: strategy.storageKey(
+                  userId: 'u1',
+                  agentId: 'a1',
+                  bucketId: '2026-05-${day.toString().padLeft(2, '0')}',
+                  rangeFilter: filter,
+                ),
+                payload: day == 3 || (keepMiddle && day == 5)
+                    ? fifth
+                    : utf8.encode('{}'),
+                schemaVersion: strategy.schemaVersion,
+              ),
+          ]);
+
+          for (var attempt = 0; attempt < 2; attempt++) {
+            final result = await repository.load(
+              userId: 'u1',
+              agentId: 'a1',
+              filter: filter,
+            );
+            expect(result.getOrThrow().map((row) => row.qtdVendas), [
+              for (var day = 1; day <= 10; day++)
+                if (keepMiddle && day == 5) 99 else day,
+            ]);
+          }
+          expect(delegate.ranges, keepMiddle ? [(1, 4), (6, 10)] : [(1, 10)]);
+        },
+      );
+    }
+
     test('should evict an invalid fact even when reloading fails', () async {
       final filter = ResumoTotalDiarioVendasFilter(
         dataVendaInicio: DateTime(2026, 6),
@@ -860,6 +915,8 @@ final class _FakeDelegate implements ResumoTotalDiarioVendasRepository {
 }
 
 final class _RangeAwareDelegate implements ResumoTotalDiarioVendasRepository {
+  final ranges = <(int, int)>[];
+
   @override
   Future<AppResult<List<ResumoTotalDiarioVendasRow>>> load({
     required String userId,
@@ -882,6 +939,7 @@ final class _RangeAwareDelegate implements ResumoTotalDiarioVendasRepository {
       filter.dataVendaFim.month,
       filter.dataVendaFim.day,
     );
+    ranges.add((start.day, end.day));
     final rows = <ResumoTotalDiarioVendasRow>[];
     for (
       var day = start;

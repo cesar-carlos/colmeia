@@ -127,25 +127,31 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     );
 
     final closedBucketIds = plan.closedBucketIds.toSet();
-    final prefetchedPayloads = await _readClosedBucketPayloads(
-      userId: userId,
-      agentId: agentId,
-      rangeFilter: filter,
+    final storageKeys = {
+      for (final id in plan.allBucketIdsInRange)
+        id: _strategy.storageKey(
+          userId: userId,
+          agentId: agentId,
+          bucketId: id,
+          rangeFilter: filter,
+        ),
+    };
+    final removals = <String>{};
+    final cachedRows = await _readClosedBucketRows(
       plan: plan,
       cachePolicy: cachePolicy,
+      storageKeys: storageKeys,
+      removals: removals,
     );
 
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
 
-    final needNetworkBucketIds = _resolveNeedNetworkBucketIds(
-      userId: userId,
-      agentId: agentId,
-      rangeFilter: filter,
-      plan: plan,
-      prefetchedPayloads: prefetchedPayloads,
-    );
+    final needNetworkBucketIds = [
+      for (final id in plan.allBucketIdsInRange)
+        if (!cachedRows.containsKey(id)) id,
+    ];
 
     final Map<String, AppResult<List<Row>>> prefetchedNetworkResults;
     if (needNetworkBucketIds.isEmpty) {
@@ -189,11 +195,9 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     }
 
     final writes = <AgentQueryFactWrite>[];
-    final removals = <String>{};
     // A network miss for a different day may outlive a cached day's grant.
-    bool lostCacheHit() => prefetchedPayloads.keys.any(
-      (key) => !removals.contains(key) && !guard(key),
-    );
+    bool lostCacheHit() =>
+        cachedRows.keys.any((id) => !guard(storageKeys[id]!));
     if (lostCacheHit()) return const Failure(OperationCancelledFailure());
     final result = await _loadBucketsInWaves(
       bucketIds: plan.allBucketIdsInRange,
@@ -207,13 +211,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
         writes: writes,
         removals: removals,
         isClosed: closedBucketIds.contains(bucketId),
-        prefetchedPayload:
-            prefetchedPayloads[_strategy.storageKey(
-              userId: userId,
-              agentId: agentId,
-              bucketId: bucketId,
-              rangeFilter: filter,
-            )],
+        storageKey: storageKeys[bucketId]!,
+        cachedRows: cachedRows[bucketId],
         prefetchedNetworkResult: prefetchedNetworkResults[bucketId],
         clientToken: clientToken,
         bridgeTimeoutMs: bridgeTimeoutMs,
@@ -254,33 +253,6 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
       if (_deniesAccess(failure)) return failure;
     }
     return null;
-  }
-
-  List<String> _resolveNeedNetworkBucketIds({
-    required String userId,
-    required String agentId,
-    required Filter rangeFilter,
-    required AgentQueryBucketPlan plan,
-    required Map<String, List<int>> prefetchedPayloads,
-  }) {
-    final needNetwork = <String>[];
-    final requiredIds = plan.networkBucketIds.toSet();
-    for (final bucketId in plan.allBucketIdsInRange) {
-      if (requiredIds.contains(bucketId)) {
-        needNetwork.add(bucketId);
-        continue;
-      }
-      final storageKey = _strategy.storageKey(
-        userId: userId,
-        agentId: agentId,
-        bucketId: bucketId,
-        rangeFilter: rangeFilter,
-      );
-      if (!prefetchedPayloads.containsKey(storageKey)) {
-        needNetwork.add(bucketId);
-      }
-    }
-    return needNetwork;
   }
 
   /// Coalesce consecutive missing days or months. Batch isolated misses.
@@ -591,38 +563,38 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     }
   }
 
-  Future<Map<String, List<int>>> _readClosedBucketPayloads({
-    required String userId,
-    required String agentId,
-    required Filter rangeFilter,
+  Future<Map<String, List<Row>>> _readClosedBucketRows({
     required AgentQueryBucketPlan plan,
     required AgentQueryLoadPolicy cachePolicy,
+    required Map<String, String> storageKeys,
+    required Set<String> removals,
   }) async {
-    if (cachePolicy == AgentQueryLoadPolicy.forceRefresh) {
-      return const <String, List<int>>{};
-    }
-    final storageKeys = <String>[];
-    for (final bucketId in plan.allBucketIdsInRange) {
-      if (plan.networkBucketIds.contains(bucketId)) {
-        continue;
-      }
-      storageKeys.add(
-        _strategy.storageKey(
-          userId: userId,
-          agentId: agentId,
-          bucketId: bucketId,
-          rangeFilter: rangeFilter,
-        ),
-      );
-    }
-    if (storageKeys.isEmpty) {
-      return const <String, List<int>>{};
-    }
-    return AgentQueryFactsPrefetch.readPayloads(
+    if (cachePolicy == AgentQueryLoadPolicy.forceRefresh) return {};
+    final requiredIds = plan.networkBucketIds.toSet();
+    final reusable = storageKeys.entries
+        .where((entry) => !requiredIds.contains(entry.key))
+        .toList(growable: false);
+    if (reusable.isEmpty) return {};
+    final payloads = await AgentQueryFactsPrefetch.readPayloads(
       store: _factsStore,
-      storageKeys: storageKeys,
+      storageKeys: [for (final entry in reusable) entry.value],
       schemaVersion: _strategy.schemaVersion,
     );
+
+    // Only validated hits may split a contiguous network range. Defer
+    // evictions until the load has passed the access and cancellation checks.
+    final hits = <String, List<Row>>{};
+    for (final MapEntry(key: id, value: key) in reusable) {
+      final bytes = payloads[key];
+      if (bytes == null) continue;
+      final rows = _tryDecodePayload(bytes, storageKey: key, bucketId: id);
+      if (rows == null) {
+        removals.add(key);
+      } else {
+        hits[id] = rows;
+      }
+    }
+    return hits;
   }
 
   Future<Map<String, AppResult<List<Row>>>> _loadNetworkBucketsViaExecuteBatch({
@@ -754,7 +726,8 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     required List<AgentQueryFactWrite> writes,
     required Set<String> removals,
     required bool isClosed,
-    List<int>? prefetchedPayload,
+    required String storageKey,
+    required List<Row>? cachedRows,
     AppResult<List<Row>>? prefetchedNetworkResult,
     String? clientToken,
     int? bridgeTimeoutMs,
@@ -765,25 +738,7 @@ abstract base class BaseCachedAgentQueryRepository<Filter, Row extends Object>
     if (cancelScope?.isCancelled ?? false) {
       return const Failure(OperationCancelledFailure());
     }
-    final storageKey = _strategy.storageKey(
-      userId: userId,
-      agentId: agentId,
-      bucketId: bucketId,
-      rangeFilter: rangeFilter,
-    );
-
-    // Only closed, reusable buckets were included in the initial read.
-    if (prefetchedPayload != null) {
-      final decoded = _tryDecodePayload(
-        prefetchedPayload,
-        storageKey: storageKey,
-        bucketId: bucketId,
-      );
-      if (decoded != null) {
-        return Success<List<Row>, AppFailure>(decoded);
-      }
-      removals.add(storageKey);
-    }
+    if (cachedRows != null) return Success<List<Row>, AppFailure>(cachedRows);
 
     var result = prefetchedNetworkResult;
     if (result == null) {

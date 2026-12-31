@@ -40,6 +40,34 @@ abstract interface class BatchAppCacheStore implements AppCacheStore {
   Future<Map<String, String>> getStrings(List<String> keys);
 }
 
+/// Confirms the caller-sized batch only after the transaction commits.
+abstract interface class CheckedBatchCacheWriter
+    implements CheckedAppCacheStore {
+  Future<void> putStringsOrThrow(Map<String, String> values);
+}
+
+/// Lists matching keys without loading their payloads or hiding read errors.
+abstract interface class CacheKeyReader implements AppCacheStore {
+  Future<List<String>> keysWithPrefix(String prefix);
+}
+
+extension CacheKeyListing on AppCacheStore {
+  Future<List<String>> listCacheKeys(String prefix) async {
+    final cache = this;
+    if (cache is CacheKeyReader) return cache.keysWithPrefix(prefix);
+    // Older adapters expose keys only through the removal predicate.
+    final keys = <String>[];
+    await cache.removeKeysWhere(
+      prefix: prefix,
+      predicate: (key) {
+        keys.add(key);
+        return false;
+      },
+    );
+    return keys;
+  }
+}
+
 /// Private data must be purged durably. Ordinary cache cleanup is best effort.
 abstract interface class CheckedCachePurge implements AppCacheStore {
   Future<void> removeStringOrThrow(String key);
